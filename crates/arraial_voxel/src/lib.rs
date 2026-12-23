@@ -1,0 +1,536 @@
+//! Voxels de 10 cm, malhas e LOD (core-02).
+//!
+//! Fronteira com o app (`arraial`): este crate não conhece a câmera nem arquivos. O app escreve
+//! [`LodFocus`] a cada quadro, troca [`VoxelKnobs`] quando o arquivo muda e lê [`VoxelStats`].
+
+use bevy::asset::{AssetPath, embedded_asset, embedded_path};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::platform::collections::{HashMap, HashSet};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::shader::ShaderRef;
+use bevy::tasks::ComputeTaskPool;
+use serde::{Deserialize, Serialize};
+
+mod mesher;
+mod scene;
+#[cfg(test)]
+mod tests;
+
+pub use mesher::{DIRS, MATERIAL_SLOTS, Quad, VOXEL, Volume, build_mesh, mesh_bytes, mesh_volume};
+pub use scene::{House, TestScene};
+
+/// Aparência de um material. Cores em sRGB, `0xRRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MaterialKnobs {
+    pub color: u32,
+    /// Segunda cor, usada em parte dos voxels (`mix`).
+    pub color2: u32,
+    /// Fração dos voxels com `color2`.
+    pub mix: f32,
+    pub roughness: f32,
+    /// Variação de brilho por voxel: ±`variation`.
+    pub variation: f32,
+}
+
+impl Default for MaterialKnobs {
+    fn default() -> Self {
+        Self {
+            color: 0x808080,
+            color2: 0x808080,
+            mix: 0.0,
+            roughness: 0.92,
+            variation: 0.12,
+        }
+    }
+}
+
+/// Knobs da core-02. O app recarrega este recurso de `assets/config/voxel.ron`.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VoxelKnobs {
+    /// Aresta do pedaço em voxels; vira múltiplo de 4 entre 8 e 64.
+    pub chunk_size: u32,
+    /// Distâncias em metros para passar a 20 cm e a 40 cm.
+    pub lod_distances: [f32; 2],
+    /// Margem em metros contra oscilação.
+    pub hysteresis: f32,
+    /// Pedaços refeitos por quadro.
+    pub remesh_per_frame: u32,
+    /// O id do material é a posição na lista, a partir de 1.
+    pub materials: Vec<MaterialKnobs>,
+}
+
+impl Default for VoxelKnobs {
+    fn default() -> Self {
+        let m = |color| MaterialKnobs {
+            color,
+            color2: color,
+            ..default()
+        };
+        let two = |color, color2, mix| MaterialKnobs {
+            color,
+            color2,
+            mix,
+            ..default()
+        };
+        Self {
+            chunk_size: 32,
+            lod_distances: [170.0, 340.0],
+            hysteresis: 3.0,
+            remesh_per_frame: 16,
+            materials: vec![
+                two(0x6f9440, 0x5f8636, 0.5), // 1 grama
+                m(0x5f8636),                  // 2 grama escura
+                two(0xb98a5a, 0x8d8272, 0.2), // 3 rua de terra
+                m(0x8d8272),                  // 4 cascalho
+                m(0x6b4a30),                  // 5 terra
+                m(0xf1e8d6),                  // 6 cal
+                m(0xb5552f),                  // 7 telha
+                m(0xa04526),                  // 8 telha escura
+                MaterialKnobs {
+                    roughness: 0.35,
+                    ..m(0x2b2622)
+                }, // 9 vidro
+                m(0x2f5f9e),                  // 10 azul
+                m(0xc08a1e),                  // 11 ocre
+                m(0x2f7a58),                  // 12 verde
+                m(0x9c3b34),                  // 13 vermelho
+                m(0x5b3d26),                  // 14 madeira
+                m(0x4d7a2c),                  // 15 folha
+                m(0x67953a),                  // 16 folha clara
+                m(0x77706a),                  // 17 pedra
+            ],
+        }
+    }
+}
+
+impl VoxelKnobs {
+    /// Cópia com valores utilizáveis. Nunca escreve de volta no recurso.
+    fn sanitized(&self) -> Self {
+        let finite = |v: f32, or: f32| if v.is_finite() { v } else { or };
+        let unit = |v: f32| finite(v, 0.0).clamp(0.0, 1.0);
+        let near = finite(self.lod_distances[0], 170.0).max(0.0);
+        let mut materials: Vec<_> = self
+            .materials
+            .iter()
+            .take(MATERIAL_SLOTS - 1)
+            .map(|m| MaterialKnobs {
+                mix: unit(m.mix),
+                roughness: finite(m.roughness, 1.0).clamp(0.05, 1.0),
+                variation: unit(m.variation),
+                ..*m
+            })
+            .collect();
+        if materials.is_empty() {
+            materials.push(MaterialKnobs::default());
+        }
+        Self {
+            chunk_size: (self.chunk_size.clamp(8, 64) / 4) * 4,
+            lod_distances: [near, finite(self.lod_distances[1], 340.0).max(near)],
+            hysteresis: finite(self.hysteresis, 0.0).max(0.0),
+            remesh_per_frame: self.remesh_per_frame.clamp(1, 4096),
+            materials,
+        }
+    }
+
+    /// Nível (0 = 10 cm, 1 = 20 cm, 2 = 40 cm) a `distance` metros, dado o nível atual.
+    fn level(&self, current: Option<u8>, distance: f32) -> u8 {
+        let Some(mut level) = current else {
+            return self.lod_distances.iter().filter(|&&d| distance > d).count() as u8;
+        };
+        while level < 2 && distance > self.lod_distances[level as usize] + self.hysteresis {
+            level += 1;
+        }
+        while level > 0 && distance < self.lod_distances[level as usize - 1] - self.hysteresis {
+            level -= 1;
+        }
+        level
+    }
+}
+
+/// Posição da câmera no mundo, em metros. Decide o nível de detalhe de cada pedaço.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct LodFocus(pub Vec3);
+
+/// Números para o relatório de medição.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct VoxelStats {
+    /// Faces (quads) desenháveis no nível de detalhe atual.
+    pub faces: usize,
+    /// Memória de vídeo das malhas de voxel carregadas, em bytes.
+    pub mesh_bytes: usize,
+    /// Pedaços ainda na fila; a medição só começa quando chega a zero.
+    pub pending_chunks: usize,
+}
+
+#[derive(Default)]
+struct Chunk {
+    voxels: Vec<u8>,
+    level: Option<u8>,
+    entity: Option<Entity>,
+}
+
+/// O grid de voxels do mundo, em pedaços. Só o gerador escreve nele (ADR 0001).
+#[derive(Resource, Default)]
+pub struct VoxelWorld {
+    chunk_size: i32,
+    chunks: HashMap<IVec3, Chunk>,
+    dirty: HashSet<IVec3>,
+}
+
+impl VoxelWorld {
+    pub fn new(chunk_size: u32) -> Self {
+        Self {
+            chunk_size: chunk_size as i32,
+            ..default()
+        }
+    }
+
+    pub fn chunk_size(&self) -> i32 {
+        self.chunk_size
+    }
+
+    /// Substitui o conteúdo de um pedaço. Entram na fila ele, se mudou, e os vizinhos cuja face
+    /// encostada mudou: só esses podem ter faces diferentes.
+    pub fn set_chunk(&mut self, coord: IVec3, voxels: Vec<u8>) {
+        let n = self.chunk_size;
+        assert_eq!(voxels.len(), (n * n * n) as usize);
+        let old = self.chunks.get(&coord).map(|c| c.voxels.as_slice());
+        let empty = voxels.iter().all(|&v| v == 0);
+        match old {
+            Some(old) if old == voxels.as_slice() => return,
+            None if empty => return,
+            _ => {}
+        }
+        let mut touched = [false; 6];
+        for (i, &v) in voxels.iter().enumerate() {
+            if v == old.map_or(0, |o| o[i]) {
+                continue;
+            }
+            let i = i as i32;
+            let p = [i % n, i / n % n, i / n / n];
+            for a in 0..3 {
+                touched[a * 2] |= p[a] == n - 1;
+                touched[a * 2 + 1] |= p[a] == 0;
+            }
+        }
+        for (d, dir) in DIRS.iter().enumerate() {
+            if touched[d] && self.chunks.contains_key(&(coord + *dir)) {
+                self.dirty.insert(coord + *dir);
+            }
+        }
+        self.chunks.entry(coord).or_default().voxels = voxels;
+        self.dirty.insert(coord);
+    }
+
+    /// Pedaço com uma camada de vizinhos em volta, para o malhador.
+    fn padded(&self, coord: IVec3) -> Volume {
+        let n = self.chunk_size;
+        let mut vol = Volume::new(UVec3::splat(n as u32 + 2));
+        for offset in std::iter::once(IVec3::ZERO).chain(DIRS) {
+            let Some(chunk) = self.chunks.get(&(coord + offset)) else {
+                continue;
+            };
+            // O miolo inteiro, ou a fatia do vizinho que encosta nele.
+            let range = |a: usize| match offset[a] {
+                0 => 0..n,
+                1 => 0..1,
+                _ => n - 1..n,
+            };
+            for z in range(2) {
+                for y in range(1) {
+                    for x in range(0) {
+                        let p = IVec3::new(x, y, z);
+                        vol.set(
+                            p + offset * n + 1,
+                            chunk.voxels[(x + n * (y + n * z)) as usize],
+                        );
+                    }
+                }
+            }
+        }
+        vol
+    }
+
+    /// Quads de um pedaço no nível `level`.
+    fn quads(&self, coord: IVec3, level: u8) -> Vec<Quad> {
+        let mut quads = mesh_volume(&self.padded(coord), 1, level);
+        // O fundo do chão nunca é visto.
+        let y = coord.y * self.chunk_size;
+        quads.retain(|q| q.dir != 3 || y + q.min.y > scene::GROUND_BOTTOM);
+        quads
+    }
+}
+
+/// Material dos voxels: o `StandardMaterial` com a tabela de materiais lida no shader.
+pub type VoxelMaterial = ExtendedMaterial<StandardMaterial, VoxelExtension>;
+
+#[derive(ShaderType, Clone, Copy, Debug, Default)]
+struct GpuMaterial {
+    color: Vec4,
+    /// `w` = fração de `color2`.
+    color2: Vec4,
+    /// x = rugosidade, y = variação.
+    params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+pub struct VoxelExtension {
+    #[uniform(100)]
+    table: [GpuMaterial; MATERIAL_SLOTS],
+}
+
+impl MaterialExtension for VoxelExtension {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(
+            AssetPath::from_path_buf(embedded_path!("voxel.wesl")).with_source("embedded"),
+        )
+    }
+}
+
+impl VoxelExtension {
+    fn new(knobs: &VoxelKnobs) -> Self {
+        let linear = |hex: u32| {
+            let [_, r, g, b] = hex.to_be_bytes();
+            LinearRgba::from(Srgba::rgb_u8(r, g, b)).to_vec4()
+        };
+        let mut table = [GpuMaterial::default(); MATERIAL_SLOTS];
+        for (id, slot) in table.iter_mut().enumerate() {
+            // Ids sem entrada repetem a última.
+            let m = knobs.materials[id.saturating_sub(1).min(knobs.materials.len() - 1)];
+            *slot = GpuMaterial {
+                color: linear(m.color),
+                color2: linear(m.color2).with_w(m.mix),
+                params: Vec4::new(m.roughness, m.variation, 0.0, 0.0),
+            };
+        }
+        Self { table }
+    }
+}
+
+/// O material único de todas as malhas de voxel, inclusive das que se movem.
+#[derive(Resource, Default)]
+pub struct VoxelMaterialHandle(pub Handle<VoxelMaterial>);
+
+/// Faces e bytes de uma entidade com malha de voxels; [`VoxelStats`] é a soma.
+#[derive(Component, Clone, Copy)]
+pub struct VoxelMeshInfo {
+    pub faces: usize,
+    pub bytes: usize,
+}
+
+/// Malha e material de um volume solto, para coisas que se movem: mesmo voxel, giro livre. A
+/// origem da malha é o centro do volume.
+pub fn voxel_object(
+    volume: &Volume,
+    meshes: &mut Assets<Mesh>,
+    material: &VoxelMaterialHandle,
+) -> impl Bundle {
+    let quads = mesh_volume(volume, 0, 0);
+    let mesh = build_mesh(
+        &quads,
+        IVec3::ZERO,
+        1,
+        -volume.size().as_vec3() * VOXEL / 2.0,
+    );
+    (
+        VoxelMeshInfo {
+            faces: quads.len(),
+            bytes: mesh_bytes(&mesh),
+        },
+        Mesh3d(meshes.add(mesh)),
+        MeshMaterial3d(material.0.clone()),
+    )
+}
+
+/// Refaz o que os knobs exigem e escolhe o nível de cada pedaço.
+fn update_lod(
+    mut commands: Commands,
+    knobs: Res<VoxelKnobs>,
+    focus: Res<LodFocus>,
+    scene: Option<Res<TestScene>>,
+    mut world: ResMut<VoxelWorld>,
+    materials: Option<ResMut<Assets<VoxelMaterial>>>,
+    handle: Res<VoxelMaterialHandle>,
+) {
+    let applied = knobs.sanitized();
+    if knobs.is_changed()
+        && let Some(mut materials) = materials
+        && let Some(mut material) = materials.get_mut(&handle.0)
+    {
+        material.extension = VoxelExtension::new(&applied);
+    }
+    if let Some(scene) = scene
+        && world.chunk_size != applied.chunk_size as i32
+    {
+        for chunk in world.chunks.values() {
+            if let Some(entity) = chunk.entity {
+                commands.entity(entity).despawn();
+            }
+        }
+        *world = VoxelWorld::new(applied.chunk_size);
+        scene.generate(&mut world);
+    }
+    let size = world.chunk_size as f32 * VOXEL;
+    let VoxelWorld { chunks, dirty, .. } = &mut *world;
+    for (&coord, chunk) in chunks.iter_mut() {
+        let min = coord.as_vec3() * size;
+        let distance = focus.0.distance(focus.0.clamp(min, min + size));
+        let level = applied.level(chunk.level, distance);
+        if chunk.level != Some(level) {
+            chunk.level = Some(level);
+            dirty.insert(coord);
+        }
+    }
+}
+
+/// Refaz até `remesh_per_frame` pedaços, os mais próximos primeiro.
+fn remesh(
+    mut commands: Commands,
+    knobs: Res<VoxelKnobs>,
+    focus: Res<LodFocus>,
+    mut world: ResMut<VoxelWorld>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<VoxelMaterialHandle>,
+) {
+    if world.dirty.is_empty() {
+        return;
+    }
+    let budget = knobs.sanitized().remesh_per_frame as usize;
+    let n = world.chunk_size;
+    let mut queue: Vec<(u32, [i32; 3])> = world
+        .dirty
+        .iter()
+        .map(|&c| {
+            let center = (c.as_vec3() + 0.5) * n as f32 * VOXEL;
+            (center.distance_squared(focus.0).to_bits(), c.to_array())
+        })
+        .collect();
+    queue.sort_unstable();
+    queue.truncate(budget);
+
+    let shared = &*world;
+    let built = ComputeTaskPool::get_or_init(default).scope(|scope| {
+        for &(_, coord) in &queue {
+            let coord = IVec3::from_array(coord);
+            scope.spawn(async move {
+                let level = shared.chunks.get(&coord).and_then(|c| c.level).unwrap_or(0);
+                let quads = shared.quads(coord, level);
+                let mesh = (!quads.is_empty())
+                    .then(|| build_mesh(&quads, coord * n, 1 << level, Vec3::ZERO));
+                (coord, quads.len(), mesh)
+            });
+        }
+    });
+
+    for (coord, faces, mesh) in built {
+        world.dirty.remove(&coord);
+        let Some(chunk) = world.chunks.get_mut(&coord) else {
+            continue;
+        };
+        if let Some(old) = chunk.entity.take() {
+            commands.entity(old).despawn();
+        }
+        if let Some(mesh) = mesh {
+            let info = VoxelMeshInfo {
+                faces,
+                bytes: mesh_bytes(&mesh),
+            };
+            chunk.entity = Some(
+                commands
+                    .spawn((
+                        info,
+                        Mesh3d(meshes.add(mesh)),
+                        MeshMaterial3d(material.0.clone()),
+                    ))
+                    .id(),
+            );
+        } else if chunk.voxels.iter().all(|&v| v == 0) {
+            world.chunks.remove(&coord);
+        }
+    }
+}
+
+fn update_stats(
+    world: Res<VoxelWorld>,
+    meshes: Query<&VoxelMeshInfo>,
+    mut stats: ResMut<VoxelStats>,
+) {
+    let (faces, mesh_bytes) = meshes
+        .iter()
+        .fold((0, 0), |(f, b), m| (f + m.faces, b + m.bytes));
+    *stats = VoxelStats {
+        faces,
+        mesh_bytes,
+        pending_chunks: world.dirty.len(),
+    };
+}
+
+/// Tudo menos o que precisa de render; é o que os testes usam.
+fn add_core(app: &mut App) {
+    app.init_resource::<VoxelKnobs>()
+        .init_resource::<LodFocus>()
+        .init_resource::<VoxelStats>()
+        .init_resource::<VoxelWorld>()
+        .add_systems(Update, (update_lod, remesh, update_stats).chain());
+}
+
+pub struct VoxelPlugin;
+
+impl Plugin for VoxelPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "voxel.wesl");
+        app.add_plugins(MaterialPlugin::<VoxelMaterial>::default());
+        add_core(app);
+        let extension = VoxelExtension::new(&VoxelKnobs::default().sanitized());
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<VoxelMaterial>>()
+            .add(VoxelMaterial {
+                base: StandardMaterial::default(),
+                extension,
+            });
+        app.insert_resource(VoxelMaterialHandle(material))
+            .add_systems(Update, spin);
+    }
+}
+
+#[derive(Component)]
+struct Spin;
+
+fn spin(time: Res<Time>, mut query: Query<&mut Transform, With<Spin>>) {
+    for mut transform in &mut query {
+        transform.rotate_y(time.delta_secs() * 0.6);
+    }
+}
+
+/// Sistema de `Startup` que monta a cena de teste com cerca de 50 casas.
+pub fn setup_test_scene(
+    mut commands: Commands,
+    knobs: Res<VoxelKnobs>,
+    mut world: ResMut<VoxelWorld>,
+    mut stats: ResMut<VoxelStats>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<VoxelMaterialHandle>,
+) {
+    let scene = TestScene::default();
+    *world = VoxelWorld::new(knobs.sanitized().chunk_size);
+    scene.generate(&mut world);
+    stats.pending_chunks = world.dirty.len();
+    commands.insert_resource(scene);
+
+    // Exemplo de coisa que se move: um caixote girando sobre o cruzamento.
+    let mut crate_volume = Volume::new(UVec3::splat(8));
+    for i in 0..512 {
+        let p = IVec3::new(i % 8, i / 8 % 8, i / 64);
+        let edges = p.to_array().iter().filter(|&&c| c == 0 || c == 7).count();
+        crate_volume.set(p, if edges >= 2 { 5 } else { 11 });
+    }
+    commands.spawn((
+        voxel_object(&crate_volume, &mut meshes, &material),
+        Transform::from_xyz(-4.0, 1.6, 0.0).with_rotation(Quat::from_rotation_z(0.3)),
+        Spin,
+    ));
+}

@@ -1,0 +1,11 @@
+[package]
+name = "arraial"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+arraial_voxel = { path = "../arraial_voxel" }
+bevy.workspace = true
+serde.workspace = true
+ron.workspace = true

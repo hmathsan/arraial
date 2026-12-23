@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/arraial", "crates/arraial_voxel"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+bevy = { version = "0.20", default-features = false, features = ["3d", "ui"] }
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+
+# Bevy sem otimização é inutilizável em debug; o nosso código fica leve para recompilar rápido.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

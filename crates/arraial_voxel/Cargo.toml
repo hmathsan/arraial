@@ -1,0 +1,12 @@
+[package]
+name = "arraial_voxel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+ron.workspace = true

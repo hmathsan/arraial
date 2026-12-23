@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Protótipo descartável: alinhamento e LOD dos voxels</title>
+<style>
+body{margin:0;overflow:hidden;font:14px system-ui;background:#9db8cc;color:#fff}
+#ui{position:fixed;left:12px;top:12px;background:#1b1f26e0;padding:12px 14px;border-radius:8px;width:290px}
+#ui fieldset{border:0;padding:0;margin:0 0 10px}#ui legend{font-weight:600;margin-bottom:4px}
+#ui label{display:block;margin:3px 0;cursor:pointer}#ui input[type=range]{width:100%}
+#info{color:#b9c4d0;font-size:12px}
+</style></head><body>
+<div id="ui">
+<fieldset><legend>Alinhamento</legend>
+<label><input type="radio" name="mode" value="a"> A: grid único do mundo</label>
+<label><input type="radio" name="mode" value="b"> B: grid próprio por construção</label>
+<label><input type="radio" name="mode" value="c"> C: voxels acompanham as células</label></fieldset>
+<fieldset><legend>Tamanho do voxel</legend>
+<label><input type="radio" name="vs" value="5"> 5 cm</label><label><input type="radio" name="vs" value="10"> 10 cm</label>
+<label><input type="radio" name="vs" value="20"> 20 cm</label><label><input type="radio" name="vs" value="40"> 40 cm</label>
+<label><input type="radio" name="vs" value="auto"> LOD automático (base 5 cm)</label>
+<label>Voxel mínimo na tela: <span id="pxv"></span> px<input id="px" type="range" min="1" max="10" step="0.5"></label></fieldset>
+<label><input type="checkbox" id="cells"> Mostrar as células</label>
+<label>Profundidade de campo<input id="dof" type="range" min="0" max="10" step="0.5"></label>
+<div id="info"></div></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+
+const q=new URLSearchParams(location.search), $=s=>document.querySelector(s);
+const hash=(a,b,c)=>{let h=(a*374761393+b*668265263+c*2147483647)|0;h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296};
+
+// --- Malha irregular: fileiras de células de 4 m ao longo de uma rua em S ---
+const NI=11, ROWS=[-14,-10,-6,-2,2,6,10,14], NJ=ROWS.length-1, CELL=4;
+const V=[];{let x=0,z=0,th=-0.32,ds=0.05;
+ for(let i=0;i<=NI;i++){V.push(ROWS.map((t,j)=>{const jit=(t===-2||t===2)?0.12:0.55;
+   return[x-Math.sin(th)*t+(hash(i,j,1)-.5)*2*jit, z+Math.cos(th)*t+(hash(i,j,2)-.5)*2*jit]}));
+  for(let s=0;s<CELL;s+=ds){const k=Math.sin(2*Math.PI*(i*CELL+s)/44)/20;th+=k*ds;x+=Math.cos(th)*ds;z+=Math.sin(th)*ds}}}
+let cx=0,cz=0;V.flat().forEach(p=>{cx+=p[0];cz+=p[1]});cx/=V.flat().length;cz/=V.flat().length;V.flat().forEach(p=>{p[0]-=cx;p[1]-=cz});
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+// (s,t) em metros nominais -> mundo; limita a célula para permitir beirais extrapolados
+function toWorld(s,t,b){const i=clamp(Math.floor(s/CELL),b[0],b[1]),j=clamp(Math.floor((t+14)/CELL),b[2],b[3]);
+ const u=s/CELL-i,v=(t+14)/CELL-j,p=V[i][j],r=V[i+1][j],w=V[i][j+1],o=V[i+1][j+1];
+ const f=n=>(p[n]*(1-u)+r[n]*u)*(1-v)+(w[n]*(1-u)+o[n]*u)*v;return[f(0),f(1)]}
+function toCell(x,z,b,g){let[s,t]=g;for(let n=0;n<8;n++){const p=toWorld(s,t,b),e=.02,a=toWorld(s+e,t,b),c=toWorld(s,t+e,b);
+ const ax=(a[0]-p[0])/e,az=(a[1]-p[1])/e,bx=(c[0]-p[0])/e,bz=(c[1]-p[1])/e,d=ax*bz-az*bx,dx=x-p[0],dz=z-p[1];
+ s+=clamp((dx*bz-dz*bx)/d,-4,4);t+=clamp((ax*dz-az*dx)/d,-4,4)}return[s,t]}
+const ALL=[0,NI-1,0,NJ-1];
+
+// --- Materiais ---
+const C={1:0x6f9440,2:0x5f8636,3:0xb98a5a,4:0x8d8272,5:0x6b4a30,6:0xf1e8d6,7:0xb5552f,8:0xa04526,9:0x2b2622,10:0x2f5f9e,11:0xc08a1e,12:0x2f7a58,13:0x9c3b34,14:0x5b3d26,15:0x4d7a2c,16:0x67953a,17:0x77706a};
+const COL=Object.fromEntries(Object.entries(C).map(([k,v])=>[k,new THREE.Color(v)]));
+
+// --- Descrição da construção: função pura de (u,v,h) em metros ---
+function house(u,v,h,W,D,o){const H=o.H,ov=.45,sl=.55;
+ const r=H+sl*Math.min(v,D-v);
+ if(u>-.15&&u<W+.15&&v>-ov&&v<D+ov){const cap=((u/.4)%1+1)%1<.5;const top=r+.22+(cap?.1:0);if(h>r&&h<top)return cap?7:8}
+ if(u<0||v<0||u>W||v>D||h>r)return 0;
+ if(h<.35)return 17;
+ const front=v<D/2, d=front?v:D-v, side=Math.min(u,W-u);
+ if(side<.3&&d<.35&&h<H)return o.c;
+ if(h>H-.25&&d<.12&&h<H)return o.c;
+ if(d<.4&&h<H*1.0){const n=Math.max(2,Math.round(W/2)),w=W/n,i=Math.floor(u/w),x=Math.abs(u-(i+.5)*w);
+  for(let f=0;f<o.floors;f++){const y=h-.35-f*2.8,door=(f===0&&front&&i===(n>>1))||(f===1&&front),lo=door?0:.9;
+   if(y>lo-.15&&y<2.25&&x<.6){const inner=x<.45&&y>lo&&y<2.1;if(!inner){if(d<.4)return o.c}
+    else if(d<.16)return 0;else return door?14:(x<.06||Math.abs(y-1.5)<.06?6:9)}}}
+ return 6}
+function tree(x,y,z,seed){const r=Math.hypot(x,z);if(r<.16&&y<2.4)return 14;
+ for(let i=0;i<6;i++){const a=i*1.05+seed,R=i?.9:0,cy=i?2.6+hash(i,seed,3)*1.2:3.7,rad=1.05+hash(i,seed,4)*.35;
+  if(Math.hypot(x-Math.cos(a)*R,y-cy,z-Math.sin(a)*R)<rad*(.82+.3*hash(Math.round(x*20),Math.round(y*20),Math.round(z*20))))return i%2?15:16}return 0}
+const HOUSES=[ // s0,s1 em células; j0,j1 fileiras
+ {i:[1,2],j:[4,5],front:1,H:3.5,floors:1,c:10},{i:[3,4],j:[4,5],front:1,H:6.2,floors:2,c:11},
+ {i:[7,8],j:[4,4],front:1,H:3.4,floors:1,c:13},{i:[2,4],j:[2,2],front:-1,H:3.4,floors:1,c:12},{i:[6,7],j:[1,2],front:-1,H:3.6,floors:1,c:10}];
+const TREES=[[24,9.5,1],[3,-9,2],[22,-9.5,3],[39,8,4],[37,-7,5],[22,12.5,6],[10,-11,7],[33,-12,8]];
+const inLot=(s,t)=>HOUSES.some(h=>s>h.i[0]*4&&s<(h.i[1]+1)*4&&t>ROWS[h.j[0]]&&t<ROWS[h.j[1]+1]);
+function ground(s,t,y,a,b){ // y: 0 = nível da rua; laje de 0,8 m
+ const street=Math.abs(t)<1.7, walk=!street&&Math.abs(t)<2;
+ const top=street?0:walk?.12:(.1+hash(a,b,5)*.13);
+ if(y>top)return 0;if(y<-.15)return 5;return street?(hash(a>>1,b>>1,6)<.25?4:3):walk?17:(hash(a,b,7)<.5?1:2)}
+
+// --- Malhador ingênuo com AO por vértice ---
+const F=[[[1,0,0],[0,1,0],[0,0,1]],[[-1,0,0],[0,0,1],[0,1,0]],[[0,1,0],[0,0,1],[1,0,0]],[[0,-1,0],[1,0,0],[0,0,1]],[[0,0,1],[1,0,0],[0,1,0]],[[0,0,-1],[0,1,0],[1,0,0]]];
+function mesh(n,arr,pos,out){const[nx,ny,nz]=n,at=(i,j,k)=>i<0||j<0||k<0||i>=nx||j>=ny||k>=nz?0:arr[i+nx*(j+ny*k)];
+ const g={p:[],c:[],n:[],x:[]};
+ for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const m=at(i,j,k);if(!m)continue;const col=COL[m],br=.88+.24*hash(i,j,k);
+  for(const[d,U,W]of F){if(at(i+d[0],j+d[1],k+d[2]))continue;if(d[1]<0)continue;
+   const base=g.p.length/3,P=[];const aos=[];
+   for(const[a,b]of[[0,0],[1,0],[1,1],[0,1]]){
+    const X=i+(d[0]>0)+U[0]*a+W[0]*b,Y=j+(d[1]>0)+U[1]*a+W[1]*b,Z=k+(d[2]>0)+U[2]*a+W[2]*b;P.push(pos(X,Y,Z));
+    const sa=a*2-1,sb=b*2-1,I=i+d[0],J=j+d[1],K=k+d[2];
+    const s1=at(I+U[0]*sa,J+U[1]*sa,K+U[2]*sa)?1:0,s2=at(I+W[0]*sb,J+W[1]*sb,K+W[2]*sb)?1:0,cc=at(I+U[0]*sa+W[0]*sb,J+U[1]*sa+W[1]*sb,K+U[2]*sa+W[2]*sb)?1:0;
+    aos.push([1,.8,.64,.5][s1&&s2?3:s1+s2+cc])}
+   const e=[0,1,2].map(t=>P[1][t]-P[0][t]),f=[0,1,2].map(t=>P[3][t]-P[0][t]);let N=[e[1]*f[2]-e[2]*f[1],e[2]*f[0]-e[0]*f[2],e[0]*f[1]-e[1]*f[0]];const L=Math.hypot(...N)||1;
+   for(let v=0;v<4;v++){g.p.push(...P[v]);g.n.push(N[0]/L,N[1]/L,N[2]/L);const l=br*aos[v];g.c.push(col.r*l,col.g*l,col.b*l)}
+   if(aos[0]+aos[2]>aos[1]+aos[3])g.x.push(base,base+1,base+2,base,base+2,base+3);else g.x.push(base+1,base+2,base+3,base+1,base+3,base)}}
+ const G=new THREE.BufferGeometry();G.setAttribute('position',new THREE.Float32BufferAttribute(g.p,3));G.setAttribute('normal',new THREE.Float32BufferAttribute(g.n,3));
+ G.setAttribute('color',new THREE.Float32BufferAttribute(g.c,3));G.setIndex(g.x);const M=new THREE.Mesh(G,MAT);M.castShadow=M.receiveShadow=true;out.add(M);out.userData.faces+=g.x.length/6}
+const MAT=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92});
+
+// Preenche um volume e malha. sample(i,k) devolve f(h)->material para a coluna
+function volume(nx,ny,nz,y0,vs,sample,pos,out){const arr=new Uint8Array(nx*ny*nz);
+ for(let k=0;k<nz;k++)for(let i=0;i<nx;i++){const f=sample(i,k);if(!f)continue;for(let j=0;j<ny;j++){const m=f(y0+(j+.5)*vs,j);if(m)arr[i+nx*(j+ny*k)]=m}}
+ out.userData.vols.push([[nx,ny,nz],arr,pos])}
+// Funde blocos f³ em um voxel: sólido se metade estiver cheia, com o material mais comum
+function merge([[nx,ny,nz],arr,pos],f){if(f===1)return[[nx,ny,nz],arr,pos];const n=[Math.ceil(nx/f),Math.ceil(ny/f),Math.ceil(nz/f)],o=new Uint8Array(n[0]*n[1]*n[2]),cnt=new Uint16Array(32);
+ for(let k=0;k<n[2];k++)for(let j=0;j<n[1];j++)for(let i=0;i<n[0];i++){cnt.fill(0);let tot=0;
+  for(let c=k*f;c<Math.min(nz,k*f+f);c++)for(let b=j*f;b<Math.min(ny,j*f+f);b++)for(let a=i*f;a<Math.min(nx,i*f+f);a++){const m=arr[a+nx*(b+ny*c)];if(m){cnt[m]++;tot++}}
+  if(tot*2>=f*f*f){let best=0;for(let m=1;m<32;m++)if(cnt[m]>cnt[best])best=m;o[i+n[0]*(j+n[1]*k)]=best}}
+ return[n,o,(X,Y,Z)=>pos(Math.min(X*f,nx),Math.min(Y*f,ny),Math.min(Z*f,nz))]}
+const bbox=(pts,m,vs)=>{const X=pts.map(p=>p[0]),Z=pts.map(p=>p[1]);const x0=Math.floor((Math.min(...X)-m)/vs),z0=Math.floor((Math.min(...Z)-m)/vs);
+ return[x0,z0,Math.ceil((Math.max(...X)+m)/vs)-x0,Math.ceil((Math.max(...Z)+m)/vs)-z0]};
+
+function build(mode,vs){const out=new THREE.Group();out.userData.faces=0;out.userData.vols=[];const M=.6;
+ // terreno
+ const gy0=-.8,gny=Math.round(1.2/vs);
+ if(mode==='c'){const nx=Math.round(NI*4/vs),nz=Math.round(28/vs);
+  volume(nx,gny,nz,gy0,vs,(i,k)=>{const s=(i+.5)*vs,t=(k+.5)*vs-14;return y=>ground(s,t,y,i,k)},(X,Y,Z)=>{const w=toWorld(X*vs,Z*vs-14,ALL);return[w[0],gy0+Y*vs,w[1]]},out)}
+ else{const[x0,z0,nx,nz]=bbox(V.flat(),0,vs);const mp=new Float32Array(nx*nz*2).fill(NaN);
+  for(let i=0;i<NI;i++)for(let j=0;j<NJ;j++){const b=[i,i,j,j],[a0,b0,an,bn]=bbox([V[i][j],V[i+1][j],V[i][j+1],V[i+1][j+1]],0,vs);
+   for(let a=0;a<an;a++)for(let c=0;c<bn;c++){const X=(a0+a+.5)*vs,Z=(b0+c+.5)*vs,[s,t]=toCell(X,Z,b,[i*4+2,ROWS[j]+2]);
+    if(s>=i*4-1e-3&&s<=i*4+4+1e-3&&t>=ROWS[j]-1e-3&&t<=ROWS[j]+4+1e-3){const q2=2*((a0+a-x0)+nx*(b0+c-z0));mp[q2]=s;mp[q2+1]=t}}}
+  volume(nx,gny,nz,gy0,vs,(i,k)=>{const s=mp[2*(i+nx*k)],t=mp[2*(i+nx*k)+1];return s!==s?null:y=>ground(s,t,y,i,k)},(X,Y,Z)=>[(x0+X)*vs,gy0+Y*vs,(z0+Z)*vs],out)}
+ // casas
+ for(const h of HOUSES){const b=[h.i[0],h.i[1],h.j[0],h.j[1]],W=(h.i[1]-h.i[0]+1)*4,D=(h.j[1]-h.j[0]+1)*4,s0=h.i[0]*4,t0=ROWS[h.j[0]],t1=ROWS[h.j[1]+1],top=h.H+D*.28+.6,ny=Math.ceil(top/vs);
+  const uv=(s,t)=>[s-s0,h.front>0?t-t0:t1-t];
+  if(mode==='c'){const m=Math.ceil(M/vs),nx=Math.round(W/vs)+2*m,nz=Math.round(D/vs)+2*m;
+   volume(nx,ny,nz,0,vs,(i,k)=>{const[u,v]=uv(s0+(i-m+.5)*vs,t0+(k-m+.5)*vs);return y=>house(u,v,y,W,D,h)},(X,Y,Z)=>{const w=toWorld(s0+(X-m)*vs,t0+(Z-m)*vs,b);return[w[0],Y*vs,w[1]]},out)}
+  else if(mode==='a'){const pts=[];for(let i=b[0];i<=b[1]+1;i++)for(let j=b[2];j<=b[3]+1;j++)pts.push(V[i][j]);const[x0,z0,nx,nz]=bbox(pts,M,vs);
+   volume(nx,ny,nz,0,vs,(i,k)=>{const[s,t]=toCell((x0+i+.5)*vs,(z0+k+.5)*vs,b,[s0+W/2,t0+D/2]),[u,v]=uv(s,t);if(u<-M||v<-M||u>W+M||v>D+M)return null;return y=>house(u,v,y,W,D,h)},(X,Y,Z)=>[(x0+X)*vs,Y*vs,(z0+Z)*vs],out)}
+  else{ // retângulo rígido encostado na testada
+   const jf=h.front>0?b[2]:b[3]+1,jb=h.front>0?b[3]+1:b[2],p=V[b[0]][jf],r=V[b[1]+1][jf],L=Math.hypot(r[0]-p[0],r[1]-p[1]),ux=(r[0]-p[0])/L,uz=(r[1]-p[1])/L,vx=h.front>0?-uz:uz,vz=h.front>0?ux:-ux;
+   const dep=c=>(c[0]-p[0])*vx+(c[1]-p[1])*vz,DD=Math.floor(Math.min(dep(V[b[0]][jb]),dep(V[b[1]+1][jb]))/vs)*vs,WW=Math.floor(L/vs)*vs,m=Math.ceil(M/vs),nx=Math.round(WW/vs)+2*m,nz=Math.round(DD/vs)+2*m,f=h.front>0;
+   volume(nx,ny,nz,0,vs,(i,k)=>{const u=(i-m+.5)*vs,v=f?(k-m+.5)*vs:DD-(k-m+.5)*vs;return y=>house(u,v,y,WW,DD,h)},(X,Y,Z)=>{const u=(X-m)*vs,v=f?(Z-m)*vs:DD-(Z-m)*vs;return[p[0]+ux*u+vx*v,Y*vs,p[1]+uz*u+vz*v]},out)}}
+ // árvores: volume próprio nos três modos; deformadas pela célula elas ficam achatadas
+ for(const[s,t,seed]of TREES){if(inLot(s,t))continue;const R=2.6,n=Math.ceil(2*R/vs),ny=Math.ceil(5.6/vs),w=toWorld(s,t,ALL);
+  const ox=Math.round((w[0]-R)/vs)*vs,oz=Math.round((w[1]-R)/vs)*vs;
+  volume(n,ny,n,0,vs,(i,k)=>y=>tree((i+.5)*vs-R,y,(k+.5)*vs-R,seed),(X,Y,Z)=>[ox+X*vs,Y*vs,oz+Z*vs],out)}
+ return out}
+
+// --- Cena ---
+const R=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=1.05;document.body.appendChild(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0xa9c4d6);
+const sun=new THREE.DirectionalLight(0xffc98a,4.2);sun.position.set(-26,22,24);sun.castShadow=true;sun.shadow.mapSize.set(4096,4096);Object.assign(sun.shadow.camera,{left:-30,right:30,top:30,bottom:-30,near:1,far:90});sun.shadow.normalBias=.06;sun.shadow.bias=-.0004;S.add(sun,new THREE.HemisphereLight(0x9fc4ee,0x7a6a4a,1.5));
+const cam=new THREE.PerspectiveCamera(32,1,.5,300),ctl=new OrbitControls(cam,R.domElement);ctl.maxPolarAngle=1.45;ctl.minDistance=6;ctl.maxDistance=130;
+const VIEWS={geral:[[-14,30,40],[0,1,0]],rua:[[-13,7,-10],[-3,1.5,2]],topo:[[0,62,.1],[0,0,0]],perto:[[1,8,23],[7,1.2,6]],zoom:[[-12,9,24],[-6,2.5,7]],longe:[[-34,72,96],[0,1,0]]};
+function view(n){const v=VIEWS[n];cam.position.set(...v[0]);ctl.target.set(...v[1]);ctl.update()}view(q.get('view')||'geral');
+const comp=new EffectComposer(R,new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType,samples:4}));comp.addPass(new RenderPass(S,cam));const bokeh=new BokehPass(S,cam,{focus:20,aperture:0,maxblur:.012});comp.addPass(bokeh);comp.addPass(new OutputPass());
+const lines=new THREE.BufferGeometry(),lp=[];for(let i=0;i<=NI;i++)for(let j=0;j<=NJ;j++){const a=V[i][j];if(i<NI)lp.push(a[0],.4,a[1],V[i+1][j][0],.4,V[i+1][j][1]);if(j<NJ)lp.push(a[0],.4,a[1],V[i][j+1][0],.4,V[i][j+1][1])}
+lines.setAttribute('position',new THREE.Float32BufferAttribute(lp,3));const L=new THREE.LineSegments(lines,new THREE.LineBasicMaterial({color:0xf6ff7a}));S.add(L);
+const st={mode:q.get('mode')||'c',vs:q.get('vs')||'10',px:+(q.get('px')||3),dof:+(q.get('dof')??4),cells:q.get('cells')==='1'};
+const cache={},base={};let cur=null;
+function pick(){if(st.vs!=='auto')return+st.vs;const d=cam.position.distanceTo(ctl.target),pp=innerHeight/(2*d*Math.tan(cam.fov*Math.PI/360));return[5,10,20,40].find(v=>v/100*pp>=st.px)||40}
+function refresh(){const v=pick(),key=st.mode+v;if(cur&&cur.key===key)return;const vols=(base[st.mode]??=build(st.mode,.05).userData.vols);const g=cache[key]??=(()=>{const o=new THREE.Group();o.userData.faces=0;for(const x of vols)mesh(...merge(x,v/5),o);return o})();if(cur)S.remove(cur.g);S.add(g);cur={key,g,v}}
+function sync(){document.querySelectorAll('[name=mode]').forEach(e=>e.checked=e.value===st.mode);document.querySelectorAll('[name=vs]').forEach(e=>e.checked=e.value===st.vs);$('#px').value=st.px;$('#pxv').textContent=st.px;$('#dof').value=st.dof;$('#cells').checked=st.cells;L.visible=st.cells}
+$('#ui').addEventListener('input',e=>{const t=e.target;if(t.name)st[t.name]=t.value;else if(t.type==='checkbox')st.cells=t.checked;else st[t.id]=+t.value;sync()});
+function size(){R.setSize(innerWidth,innerHeight);comp.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',size);size();sync();if(q.get('ui')==='0')$('#ui').style.display='none';
+window.proto={st,sync,view,build};
+R.setAnimationLoop(()=>{ctl.update();refresh();const d=cam.position.distanceTo(ctl.target);bokeh.uniforms.focus.value=d;bokeh.uniforms.aperture.value=st.dof*4e-4*(20/d);comp.render();
+ $('#info').textContent=`Voxel atual: ${cur.v} cm · ${cur.g.userData.faces.toLocaleString('pt-BR')} faces · distância ${d.toFixed(0)} m`});
+</script></body></html>

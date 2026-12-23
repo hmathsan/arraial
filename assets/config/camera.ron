@@ -1,0 +1,16 @@
+// Ajustes da câmera de maquete. Recarregado com o jogo aberto.
+// Valor inválido: aviso no log e os últimos valores bons continuam valendo.
+(
+    pan_speed: 0.8,           // teclado: fração da distância até o foco, por segundo
+    orbit_speed: 90.0,        // teclado: graus por segundo
+    mouse_orbit_speed: 0.3,   // mouse: graus por pixel arrastado
+    zoom_speed: 0.15,         // fração de aproximação por passo da roda
+    smoothing: 0.12,          // constante de tempo em segundos (0 = sem suavização)
+    min_distance: 6.0,        // metros da câmera ao ponto de foco (>= 1)
+    max_distance: 150.0,
+    min_pitch: 20.0,          // graus acima do horizonte (>= 5)
+    max_pitch: 70.0,          // <= 89
+    fov: 30.0,                // campo de visão vertical, graus
+    aperture: 0.08,           // força do depth of field: diâmetro do desfoque no infinito,
+                              // como fração da altura da tela (0 = desligado)
+)

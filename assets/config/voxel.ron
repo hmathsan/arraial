@@ -1,0 +1,33 @@
+// Knobs da core-02 (voxels, malhas e LOD). Recarregado com o jogo aberto.
+(
+    // Aresta do pedaço em voxels de 10 cm (múltiplo de 4, de 8 a 64). Mudar refaz o mundo.
+    chunk_size: 32,
+    // Distâncias, em metros, para passar a 20 cm e a 40 cm.
+    // Manter a primeira acima do `max_distance` de camera.ron: assim a troca cai sempre atrás do
+    // ponto de foco, desfocada, e não é percebida.
+    lod_distances: (170.0, 340.0),
+    // Margem contra oscilação, em metros.
+    hysteresis: 3.0,
+    // Pedaços refeitos por quadro.
+    remesh_per_frame: 16,
+    // O id é a posição na lista, a partir de 1. Cores em sRGB; `mix` é a fração com `color2`.
+    materials: [
+        (color: 0x6f9440, color2: 0x5f8636, mix: 0.5, roughness: 0.92, variation: 0.12), // 1 grama
+        (color: 0x5f8636, color2: 0x5f8636, mix: 0.0, roughness: 0.92, variation: 0.12), // 2 grama escura
+        (color: 0xb98a5a, color2: 0x8d8272, mix: 0.2, roughness: 0.92, variation: 0.12), // 3 rua de terra
+        (color: 0x8d8272, color2: 0x8d8272, mix: 0.0, roughness: 0.92, variation: 0.12), // 4 cascalho
+        (color: 0x6b4a30, color2: 0x6b4a30, mix: 0.0, roughness: 0.92, variation: 0.12), // 5 terra
+        (color: 0xf1e8d6, color2: 0xf1e8d6, mix: 0.0, roughness: 0.92, variation: 0.12), // 6 cal
+        (color: 0xb5552f, color2: 0xb5552f, mix: 0.0, roughness: 0.92, variation: 0.12), // 7 telha
+        (color: 0xa04526, color2: 0xa04526, mix: 0.0, roughness: 0.92, variation: 0.12), // 8 telha escura
+        (color: 0x2b2622, color2: 0x2b2622, mix: 0.0, roughness: 0.35, variation: 0.12), // 9 vidro
+        (color: 0x2f5f9e, color2: 0x2f5f9e, mix: 0.0, roughness: 0.92, variation: 0.12), // 10 azul
+        (color: 0xc08a1e, color2: 0xc08a1e, mix: 0.0, roughness: 0.92, variation: 0.12), // 11 ocre
+        (color: 0x2f7a58, color2: 0x2f7a58, mix: 0.0, roughness: 0.92, variation: 0.12), // 12 verde
+        (color: 0x9c3b34, color2: 0x9c3b34, mix: 0.0, roughness: 0.92, variation: 0.12), // 13 vermelho
+        (color: 0x5b3d26, color2: 0x5b3d26, mix: 0.0, roughness: 0.92, variation: 0.12), // 14 madeira
+        (color: 0x4d7a2c, color2: 0x4d7a2c, mix: 0.0, roughness: 0.92, variation: 0.12), // 15 folha
+        (color: 0x67953a, color2: 0x67953a, mix: 0.0, roughness: 0.92, variation: 0.12), // 16 folha clara
+        (color: 0x77706a, color2: 0x77706a, mix: 0.0, roughness: 0.92, variation: 0.12), // 17 pedra
+    ],
+)
