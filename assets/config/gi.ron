@@ -1,0 +1,24 @@
+// Knobs da core-03 (luz indireta e oclusão). Recarregado com o jogo aberto.
+(
+    // Índice em `levels`, do mais leve ao mais pesado. O nível 0 só tem luz do céu e oclusão.
+    quality: 3,
+    // cell: aresta da cópia grosseira em voxels (2 ou 4) e também a distância entre pontos de luz.
+    // rays: raios por ponto (0 desliga o GI). refresh: em quantos quadros todos os pontos mudam.
+    // rays_change e refresh_change: os mesmos enquanto a luz muda (sem eles não há reforço).
+    levels: [
+        (cell: 4, rays: 0, refresh: 1),
+        (cell: 4, rays: 12, refresh: 30),
+        (cell: 4, rays: 24, refresh: 20),
+        // Ultra: igual ao anterior com a luz parada; cerca de 4x mais raios durante a mudança.
+        (cell: 4, rays: 24, refresh: 20, rays_change: 48, refresh_change: 10),
+    ],
+    range: 24.0,             // alcance dos raios, em metros
+    blend: 0.01,             // menor peso da luz nova, com a cena parada há tempo (menor = mais estável)
+    blend_change: 0.3,       // peso logo após mudar o sol ou uma construção (maior = mais rápido)
+    bounce: 1.0,             // intensidade da luz rebatida
+    sky_zenith: 0x7fb2f0,    // cores do céu (sRGB)
+    sky_horizon: 0xdfe8f0,
+    sky_brightness: 1200.0,  // cd/m²
+    ao_radius: 0.6,          // alcance da oclusão, em metros
+    ao_strength: 0.8,        // 0 a 1
+)

@@ -154,11 +154,14 @@ pub struct CameraState {
 }
 
 /// Efeitos ligados. O modo de medição desliga um por vez.
-#[derive(Resource, Clone, Copy)]
+#[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Effects {
     pub shadows: bool,
     pub dof: bool,
     pub aa: bool,
+    /// Luz indireta e oclusão: só a cena de voxels tem (core-03).
+    pub gi: bool,
+    pub ao: bool,
 }
 
 impl Default for Effects {
@@ -167,6 +170,8 @@ impl Default for Effects {
             shadows: true,
             dof: true,
             aa: true,
+            gi: true,
+            ao: true,
         }
     }
 }

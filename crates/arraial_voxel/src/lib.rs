@@ -1,4 +1,4 @@
-//! Voxels de 10 cm, malhas e LOD (core-02).
+//! Voxels de 10 cm, malhas e LOD (core-02) e luz indireta (core-03).
 //!
 //! Fronteira com o app (`arraial`): este crate não conhece a câmera nem arquivos. O app escreve
 //! [`LodFocus`] a cada quadro, troca [`VoxelKnobs`] quando o arquivo muda e lê [`VoxelStats`].
@@ -8,15 +8,18 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::tasks::ComputeTaskPool;
 use serde::{Deserialize, Serialize};
 
+mod gi;
 mod mesher;
 mod scene;
 #[cfg(test)]
 mod tests;
 
+pub use gi::{GiKnobs, GiLevel, GiStats, GiSwitch};
 pub use mesher::{DIRS, MATERIAL_SLOTS, Quad, VOXEL, Volume, build_mesh, mesh_bytes, mesh_volume};
 pub use scene::{House, TestScene};
 
@@ -178,6 +181,8 @@ pub struct VoxelWorld {
     chunk_size: i32,
     chunks: HashMap<IVec3, Chunk>,
     dirty: HashSet<IVec3>,
+    /// Pedaços cuja cópia grosseira está velha.
+    changed: HashSet<IVec3>,
 }
 
 impl VoxelWorld {
@@ -219,10 +224,12 @@ impl VoxelWorld {
         for (d, dir) in DIRS.iter().enumerate() {
             if touched[d] && self.chunks.contains_key(&(coord + *dir)) {
                 self.dirty.insert(coord + *dir);
+                self.changed.insert(coord + *dir);
             }
         }
         self.chunks.entry(coord).or_default().voxels = voxels;
         self.dirty.insert(coord);
+        self.changed.insert(coord);
     }
 
     /// Pedaço com uma camada de vizinhos em volta, para o malhador.
@@ -280,6 +287,16 @@ struct GpuMaterial {
 pub struct VoxelExtension {
     #[uniform(100)]
     table: [GpuMaterial; MATERIAL_SLOTS],
+    // Preenchidos pelo módulo `gi`.
+    #[uniform(101)]
+    gi: gi::GiParams,
+    #[texture(102, dimension = "3d", sample_type = "u_int")]
+    gi_cells: Handle<Image>,
+    #[storage(103, read_only)]
+    probes: Handle<ShaderBuffer>,
+    #[texture(104, dimension = "3d")]
+    #[sampler(105)]
+    coverage: Handle<Image>,
 }
 
 impl MaterialExtension for VoxelExtension {
@@ -292,6 +309,16 @@ impl MaterialExtension for VoxelExtension {
 
 impl VoxelExtension {
     fn new(knobs: &VoxelKnobs) -> Self {
+        Self {
+            table: Self::table(knobs),
+            gi: default(),
+            gi_cells: default(),
+            probes: default(),
+            coverage: default(),
+        }
+    }
+
+    fn table(knobs: &VoxelKnobs) -> [GpuMaterial; MATERIAL_SLOTS] {
         let linear = |hex: u32| {
             let [_, r, g, b] = hex.to_be_bytes();
             LinearRgba::from(Srgba::rgb_u8(r, g, b)).to_vec4()
@@ -306,7 +333,7 @@ impl VoxelExtension {
                 params: Vec4::new(m.roughness, m.variation, 0.0, 0.0),
             };
         }
-        Self { table }
+        table
     }
 }
 
@@ -360,7 +387,7 @@ fn update_lod(
         && let Some(mut materials) = materials
         && let Some(mut material) = materials.get_mut(&handle.0)
     {
-        material.extension = VoxelExtension::new(&applied);
+        material.extension.table = VoxelExtension::table(&applied);
     }
     if let Some(scene) = scene
         && world.chunk_size != applied.chunk_size as i32
@@ -493,6 +520,7 @@ impl Plugin for VoxelPlugin {
                 extension,
             });
         app.insert_resource(VoxelMaterialHandle(material))
+            .add_plugins(gi::GiPlugin)
             .add_systems(Update, spin);
     }
 }

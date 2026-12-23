@@ -388,6 +388,8 @@ fn step(
         (effects.shadows, "shadows"),
         (effects.dof, "dof"),
         (effects.aa, "aa"),
+        (effects.gi, "gi"),
+        (effects.ao, "ao"),
     ] {
         if !on {
             name += &format!("-without-{effect}");
@@ -461,7 +463,8 @@ fn report(
          build: {}\n\
          gpu: {}\n\
          resolução: {WIDTH}x{HEIGHT}, vsync desligado\n\
-         efeitos: sombras {}, depth of field {}, antialiasing (MSAA 4x) {}\n\
+         efeitos: sombras {}, depth of field {}, antialiasing (MSAA 4x) {}, \
+         luz indireta {}, oclusão {}\n\
          quadros: {} em {COLLECT_SECS} s\n\
          gpu_frame: {}\n\
          cpu_total (main + render): {}\n\
@@ -482,6 +485,8 @@ fn report(
         on(effects.shadows),
         on(effects.dof),
         on(effects.aa),
+        on(effects.gi),
+        on(effects.ao),
         run.interval.len(),
         stats(frame),
         stats(&total),

@@ -12,7 +12,7 @@ Chegar ao visual de maquete viva: luz semi-realista em qualquer hora, noite acon
 - Ao entardecer, janelas e lampiões se acendem aos poucos, cada um em um momento. À noite, eles iluminam a rua e as paredes próximas.
 - Uma névoa leve separa a cidade do fundo e reforça a escala de miniatura.
 - O ajuste final de cor e exposição mantém as paredes caiadas claras sem estourar ao sol.
-- O player escolhe o nível de qualidade e pode reduzir ou desligar o depth of field.
+- Uma tela de configuração deixa o player escolher o nível de qualidade da luz (o padrão é o Ultra da core-03) e reduzir ou desligar o depth of field.
 
 ## Edge cases
 - Passar o controle de hora rapidamente não deixa rastros nem piscadas na luz.

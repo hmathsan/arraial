@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use arraial_voxel::{LodFocus, VoxelKnobs, VoxelPlugin, VoxelStats, setup_test_scene};
+use arraial_voxel::{
+    GiKnobs, GiStats, GiSwitch, LodFocus, VoxelKnobs, VoxelPlugin, VoxelStats, setup_test_scene,
+};
 use bevy::prelude::*;
 
-use crate::camera::MAP_HALF;
+use crate::camera::{Effects, MAP_HALF};
 use crate::knobs::KnobsPlugin;
 
 /// Uma cena: nome na linha de comando e como montá-la. A câmera e o sol já existem.
@@ -23,21 +25,72 @@ pub struct SceneReady(pub bool);
 #[derive(Resource, Default)]
 pub struct ReportLines(pub BTreeMap<String, String>);
 
-/// Cena da core-02: cerca de 50 casas em voxels.
+/// Cena da core-02 e da core-03: cerca de 50 casas em voxels, com luz indireta.
 pub fn voxels(app: &mut App) {
+    let effects = *app.world().resource::<Effects>();
     app.add_plugins((
         KnobsPlugin::<VoxelKnobs>::new("assets/config/voxel.ron"),
+        KnobsPlugin::<GiKnobs>::new("assets/config/gi.ron"),
         VoxelPlugin,
     ))
+    .insert_resource(GiSwitch {
+        gi: effects.gi,
+        ao: effects.ao,
+    })
+    // A luz do céu vem dos pontos de luz; somar a do Bevy contaria duas vezes.
+    .insert_resource(GlobalAmbientLight::NONE)
     .insert_resource(SceneReady(false))
     .add_systems(Startup, setup_test_scene)
     .add_systems(PostUpdate, sync_voxels);
+}
+
+/// Teclas do playtest da core-03: G liga e desliga a luz indireta, O a oclusão, J e L giram o sol,
+/// I e K mudam a altura dele e 1 a 4 escolhem o nível de qualidade de `gi.ron`.
+/// ponytail: provisório; a hora do dia é da core-09.
+pub fn light_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    switch: Option<ResMut<GiSwitch>>,
+    knobs: Option<ResMut<GiKnobs>>,
+    mut sun: Single<&mut Transform, With<DirectionalLight>>,
+) {
+    if let Some(mut switch) = switch {
+        if keys.just_pressed(KeyCode::KeyG) {
+            switch.gi = !switch.gi;
+        }
+        if keys.just_pressed(KeyCode::KeyO) {
+            switch.ao = !switch.ao;
+        }
+    }
+    let digits = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+    ];
+    if let (Some(mut knobs), Some(level)) =
+        (knobs, digits.iter().position(|&key| keys.just_pressed(key)))
+    {
+        knobs.quality = level;
+        info!("luz indireta: nível {level}");
+    }
+    let axis =
+        |negative, positive| f32::from(keys.pressed(positive)) - f32::from(keys.pressed(negative));
+    let turn = axis(KeyCode::KeyJ, KeyCode::KeyL);
+    let lift = axis(KeyCode::KeyK, KeyCode::KeyI);
+    if turn != 0.0 || lift != 0.0 {
+        let step = 40.0_f32.to_radians() * time.delta_secs();
+        let (yaw, pitch, _) = sun.rotation.to_euler(EulerRot::YXZ);
+        let pitch = (pitch - lift * step).clamp(-1.5, -0.1);
+        sun.rotation = Quat::from_euler(EulerRot::YXZ, yaw + turn * step, pitch, 0.0);
+    }
 }
 
 /// Passa a câmera ao LOD e os números dos voxels ao relatório (o maior valor do trajeto).
 fn sync_voxels(
     camera: Single<&Transform, With<Camera3d>>,
     stats: Res<VoxelStats>,
+    gi: Res<GiStats>,
     mut focus: ResMut<LodFocus>,
     mut ready: ResMut<SceneReady>,
     mut lines: ResMut<ReportLines>,
@@ -45,6 +98,16 @@ fn sync_voxels(
 ) {
     focus.0 = camera.translation;
     ready.0 = stats.pending_chunks == 0;
+    if gi.is_changed() {
+        let mib = gi.bytes as f64 / (1024.0 * 1024.0);
+        lines.0.insert(
+            "luz_indireta".into(),
+            format!(
+                "{} pontos, {} raios por quadro, {mib:.1} MiB",
+                gi.probes, gi.rays_per_frame
+            ),
+        );
+    }
     if stats.faces > peak.faces || stats.mesh_bytes > peak.mesh_bytes {
         peak.faces = peak.faces.max(stats.faces);
         peak.mesh_bytes = peak.mesh_bytes.max(stats.mesh_bytes);

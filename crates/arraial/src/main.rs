@@ -1,7 +1,7 @@
 //! Arraial.
 //!
 //! `arraial [--scene <cena>]` abre o jogo;
-//! `arraial --measure <cena> [--without shadows|dof|aa]...` mede e grava um relatório.
+//! `arraial --measure <cena> [--without shadows|dof|aa|gi|ao]...` mede e grava um relatório.
 
 mod camera;
 mod knobs;
@@ -43,7 +43,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 "shadows" => effects.shadows = false,
                 "dof" => effects.dof = false,
                 "aa" => effects.aa = false,
-                _ => return Err(format!("efeito desconhecido: {value} (shadows, dof, aa)")),
+                "gi" => effects.gi = false,
+                "ao" => effects.ao = false,
+                _ => {
+                    return Err(format!(
+                        "efeito desconhecido: {value} (shadows, dof, aa, gi, ao)"
+                    ));
+                }
             },
             _ => return Err(format!("argumento desconhecido: {flag}")),
         }
@@ -52,7 +58,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         let known: Vec<_> = SCENES.iter().map(|s| s.name).collect();
         format!("cena desconhecida: {name} (cenas: {})", known.join(", "))
     })?;
-    if !measure && !(effects.shadows && effects.dof && effects.aa) {
+    if !measure && effects != camera::Effects::default() {
         return Err("--without só vale com --measure".into());
     }
     Ok(Args {
@@ -99,7 +105,8 @@ fn main() -> AppExit {
             scene: args.scene.name,
         });
     } else {
-        app.add_plugins(camera::input_plugin);
+        app.add_plugins(camera::input_plugin)
+            .add_systems(Update, scene::light_keys);
     }
     app.run()
 }

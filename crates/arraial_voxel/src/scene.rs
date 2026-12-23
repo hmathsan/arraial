@@ -8,7 +8,7 @@ use crate::VoxelWorld;
 use crate::mesher::VOXEL;
 
 /// Metade do lado do mapa, em voxels (128 m).
-const MAP: i32 = 640;
+pub(crate) const MAP: i32 = 640;
 /// O chão ocupa `[GROUND_BOTTOM, 0)` em voxels.
 pub(crate) const GROUND_BOTTOM: i32 = -3;
 /// Teto da cena, em voxels.
@@ -163,6 +163,27 @@ pub struct TestScene {
     pub houses: Vec<House>,
     trees: Vec<Vec2>,
     streets: Vec<[Vec2; 2]>,
+    /// Cômodos ocos para conferir a luz indireta (core-03).
+    rooms: Vec<Room>,
+}
+
+/// Cômodo oco de 4 x 4 m por 3 m de altura, com paredes e teto de 20 cm.
+#[derive(Clone, Copy, Debug)]
+struct Room {
+    /// Canto mínimo, em voxels.
+    min: IVec3,
+    /// Sem a parede +Z.
+    open: bool,
+}
+
+impl Room {
+    const SIZE: IVec3 = IVec3::new(40, 30, 40);
+
+    fn sample(&self, voxel: IVec3) -> u8 {
+        let p = voxel - self.min;
+        let wall = p.x < 2 || p.x >= 38 || p.z < 2 || (p.z >= 38 && !self.open);
+        if wall || p.y >= 28 { LIMEWASH } else { 0 }
+    }
 }
 
 fn segment_distance(p: Vec2, [a, b]: [Vec2; 2]) -> f32 {
@@ -235,10 +256,21 @@ impl Default for TestScene {
             })
             .take(24)
             .collect();
+        let rooms = vec![
+            Room {
+                min: IVec3::new(180, 0, 140),
+                open: false,
+            },
+            Room {
+                min: IVec3::new(122, 0, 122),
+                open: true,
+            },
+        ];
         Self {
             houses,
             trees,
             streets,
+            rooms,
         }
     }
 }
@@ -286,6 +318,9 @@ impl TestScene {
         for house in &self.houses {
             let (min, max) = house.bounds();
             fill(min, max, &|p, _| house.sample(p));
+        }
+        for room in &self.rooms {
+            fill(room.min, room.min + Room::SIZE, &|_, v| room.sample(v));
         }
         for (seed, &foot) in self.trees.iter().enumerate() {
             let r = IVec3::new((TREE_REACH / VOXEL) as i32, 0, (TREE_REACH / VOXEL) as i32);

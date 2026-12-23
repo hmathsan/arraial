@@ -89,7 +89,7 @@ fn majority(count: &[u32; MATERIAL_SLOTS]) -> u8 {
 ///
 /// Sólido se qualquer voxel for sólido: assim paredes finas e telhados nunca somem, e o nível
 /// grosso contém o fino (o que garante bordas sem frestas entre níveis).
-fn fuse(vol: &Volume, min: IVec3, f: i32) -> Option<[u8; 6]> {
+pub(crate) fn fuse(vol: &Volume, min: IVec3, f: i32) -> Option<[u8; 6]> {
     let mut all = [0u32; MATERIAL_SLOTS];
     let mut visible = [[0u32; MATERIAL_SLOTS]; 6];
     let mut solid = false;
