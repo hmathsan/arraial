@@ -14,7 +14,7 @@ Definir o que o player faz, por que continua jogando e como a cidade evolui, em 
 ## Decisões do usuário
 - ✅ **Gênero:** city builder com colony sim, em um Brasil colonial e com clima cozy (the user, 2026-12-24).
 - ✅ **Escravidão e povos indígenas:** o jogo não trata desses assuntos. As etnias continuam presentes entre os moradores (the user, 2026-12-24).
-- ✅ **Lugar:** a cidade nasce ao lado da praia onde as naus chegam (the user, 2026-12-24).
+- ✅ **Lugar:** a cidade nasce ao lado da praia onde as naus chegam, na foz de um rio. O mar tem ondas baixas que quebram com espuma branca (core-08 e core-14) (the user, 2026-12-24).
 - ✅ **Começo:** barracas simples, o mais perto possível da história (the user, 2026-12-24).
 - ✅ **Evolução:** a arquitetura muda à vista conforme o player avança, com a referência visual de Civilization (the user, 2026-12-24).
 - ✅ **Recursos:** é preciso coletar para manter a cidade (fazendas, madeira, mineração e outros), e mais ainda com a chegada de navios e o nascimento de crianças (the user, 2026-12-24).
@@ -45,7 +45,6 @@ Pequenos marcos liberam novos moradores, construções e decorações. Os morado
 - A definir com o loop.
 
 ## Open defaults
-- ⚠️ **Praia e rio:** a core-08 entrega só o rio e deixa o mar para depois do core, mas a cidade agora nasce na praia. Recomendação: uma foz, em que o rio deságua em uma praia com mar simples.
 - ⚠️ **Lugar real ou inventado?** Recomendação: inventado, inspirado no Brasil colonial.
 - ⚠️ **Readaptação:** é livre e imediata, ou tem custo, espera ou incômodo para o morador?
 - ⚠️ **Pontos negativos:** quais existem em um jogo cozy? Alguém pode ir embora? Existe como perder? Recomendação: não há derrota nem morte por fome; a falta freia o crescimento.

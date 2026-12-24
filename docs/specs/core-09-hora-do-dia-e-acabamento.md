@@ -4,7 +4,7 @@
 Chegar ao visual de maquete viva: luz semi-realista em qualquer hora, noite aconchegante e imagem final coesa.
 
 ## Needs
-- core-03, core-06, core-08 e core-13.
+- core-03, core-06, core-08, core-13 e core-14.
 - Prop de lampião, no formato definido na core-06.
 
 ## Behavior
