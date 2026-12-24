@@ -38,9 +38,9 @@ Dar ao mapa um rio que corre de verdade, voxel a voxel, por onde chegam os prime
 ## Open defaults
 - ✅ **Costa ou rio em todo mapa, com ponto de chegada;** a água entra depois da primeira casa (the user, 2026-12-23).
 - ✅ **Rio que flui, com voxels andando uma casa do grid por tick,** no lugar da superfície em degraus com movimento lento (the user, 2026-12-24).
-- ⚠️ **Qual vem primeiro:** o rio. Antes a proposta era a costa, mas é no rio que a correnteza aparece. O mar fica para depois do core, com ondas que avançam na praia pela mesma regra.
-- ⚠️ **Nível fixo:** simular só a superfície, como descrito acima. A alternativa é simular o volume, com enchentes e represas, o que custa muito mais e muda o jogo.
-- ⚠️ **Quem escolhe o ponto de chegada:** o mapa já nasce com ele. A alternativa é o player escolher o lugar na margem ao começar.
+- ✅ **Qual vem primeiro:** o rio, onde a correnteza aparece. O mar fica para depois do core, com ondas que avançam na praia pela mesma regra (the user, 2026-12-24).
+- ✅ **Nível fixo:** só a superfície é simulada, sem enchentes nem represas (the user, 2026-12-24).
+- ✅ **Ponto de chegada:** o mapa já nasce com ele (the user, 2026-12-24).
 
 ## Acceptance criteria
 

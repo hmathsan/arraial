@@ -12,6 +12,7 @@ Provar no jogo, com números de GPU, que grama, árvores e água podem se mover 
 - Um relógio do mundo avança em ticks fixos, independentes dos quadros por segundo. Entre dois ticks, nada da vegetação e da água muda.
 - Em um tick, um voxel anda no máximo uma casa do grid.
 - A **velocidade** é separada do ritmo dos ticks. Para algo andar devagar, cada voxel salta em só parte dos ticks, e cada um tem a sua vez. Assim o movimento é calmo sem parecer travado em bloco.
+- **Velocidade e vento mudam com o jogo aberto.** A força e a velocidade do vento vão da calmaria à tempestade, e a passagem de um estado a outro é gradual. A correnteza tem a própria velocidade. No core, quem muda são os knobs e teclas de teste; o que muda o tempo no jogo é assunto do game design.
 - **Vento:** rajadas atravessam o mapa. Cada planta lê a força do vento no seu lugar como 0, 1 ou 2.
 - **Grama:** tufos de 1 a 3 voxels. A base fica presa, e o vento empurra as pontas 0, 1 ou 2 casas. A ponta dobrada fica mais clara, e assim a rajada se vê de longe.
 - **Árvore:** cada voxel solto da copa é uma folha e se move sozinho: salta para uma casa vazia ao lado e depois volta. O vento passa pela copa como uma onda, e quanto mais forte, mais folhas participam. Tronco, galhos e o miolo da copa não se movem.
@@ -21,15 +22,16 @@ Provar no jogo, com números de GPU, que grama, árvores e água podem se mover 
 A cena de teste é a `village` com grama, umas 60 árvores e um trecho de rio, tudo posto à mão. Os geradores de verdade são a core-08 e a core-13.
 
 ## Edge cases
+- O limite de velocidade é uma casa por tick (100%). Uma tempestade parece mais forte por mover mais folhas, dobrar mais a grama e soprar rajadas mais seguidas, não por fazer voxels pularem casas.
 - Quadro lento: o mundo anda no máximo 2 ticks por quadro e descarta o resto, em vez de acelerar para alcançar.
 - Uma folha que salta não abre buraco até o outro lado da copa, e duas folhas nunca vão para a mesma casa.
 - A força do vento sobe ou desce um degrau por vez.
 - Depois da distância de troca de LOD, a vegetação e a água param ou são simplificadas, já desfocadas.
-- Fora do escopo: chuva, folhas caindo, plantas que reagem a quem passa.
+- Fora do escopo: chuva, raios, folhas caindo, plantas que reagem a quem passa.
 
 ## Tuning knobs
 - Ticks por segundo; velocidade da água, das rajadas e das folhas.
-- Força, tamanho, direção e velocidade das rajadas.
+- Força, tamanho, direção e velocidade das rajadas em cada estado: calmaria, brisa, vento forte e tempestade; duração da passagem entre eles.
 - Densidade e altura da grama; distância até onde ela é desenhada.
 - Fração das folhas que se move em cada força de vento; quanto tempo a folha fica fora do lugar.
 
@@ -53,7 +55,8 @@ Medido em 2026-12-24 na nuvem, fora do jogo. Não há número de GPU: ele só sa
 - ✅ **Rio e grama** no estilo do protótipo (the user, 2026-12-24).
 - ✅ **Ritmo:** 15 ticks por segundo (the user, 2026-12-24).
 - ✅ **Nas árvores se movem as folhas, uma a uma,** e não os galhos ou tufos inteiros (the user, 2026-12-24).
-- ⚠️ **Velocidade:** 50% no protótipo, ou 0,75 m/s no meio do rio. A 15 ticks, a velocidade cheia pareceu acelerada.
+- ✅ **Velocidade normal:** 50%, ou 0,75 m/s no meio do rio (the user, 2026-12-24).
+- ✅ **A velocidade é controlável no jogo,** para permitir ventos variados e tempestades (the user, 2026-12-24).
 
 ## Acceptance criteria
 
@@ -61,9 +64,12 @@ Medido em 2026-12-24 na nuvem, fora do jogo. Não há número de GPU: ele só sa
 - Teste: em muitos ticks, com o vento mudando, nenhum voxel anda mais de uma casa por tick.
 - Teste: em qualquer instante, uma árvore tem a mesma quantidade de folhas, e nenhuma divide a casa com outra.
 - Teste: a mesma seed e o mesmo número de ticks dão o mesmo estado, a 30 ou a 240 quadros por segundo.
+- Teste: passar da calmaria à tempestade e voltar respeita uma casa por tick.
+- O custo é medido também na tempestade, que é o pior caso.
 - O movimento não põe nenhum pedaço na fila de malhas nem religa o reforço da luz indireta.
 - O Result traz, pelo protocolo da core-01, o custo de GPU de grama, árvores e água em separado, a memória de vídeo, o tempo de CPU de um tick e o caminho seguido da "Saída do protótipo".
 
 **Playtest**
 - O movimento lembra pixel art, e não um jogo travando.
+- Calmaria, brisa, vento forte e tempestade se distinguem só de olhar.
 - De longe a rajada se lê na grama; de perto se vê cada voxel saltar.

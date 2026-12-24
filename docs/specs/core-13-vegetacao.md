@@ -30,8 +30,8 @@ Cobrir o mapa de vegetação brasileira que balança voxel a voxel e abre espaç
 
 ## Open defaults
 - ✅ **A vegetação se move em voxels inteiros no grid,** e nas árvores são as folhas que se movem, não os galhos (the user, 2026-12-24).
-- ⚠️ **Espécies do core:** árvore de copa larga, palmeira, bananeira e arbusto, além da grama. Outras, como ipê e mandacaru, entram depois.
-- ⚠️ **Papel do player:** a vegetação nasce com o mapa e só sai quando ele constrói. Plantar e remover à mão ficam para o game design.
+- ✅ **Espécies do core:** árvore de copa larga, palmeira, bananeira e arbusto, além da grama. Outras, como ipê e mandacaru, entram depois (the user, 2026-12-24).
+- ✅ **Papel do player:** a vegetação nasce com o mapa e só sai quando ele constrói. Plantar e remover à mão ficam para o game design (the user, 2026-12-24).
 
 ## Acceptance criteria
 
