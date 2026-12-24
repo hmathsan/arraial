@@ -6,6 +6,7 @@ Fazer o mar parecer vivo: quem olha para ele vê ondas baixas chegarem, desabare
 ## Needs
 - core-08 (praia, foz e mar parado) e core-12 (ticks, velocidade e vento).
 - ADR [0004](../adr/0004-vegetacao-e-agua-andam-no-grid.md).
+- Referência visual: `prototypes/ondas-na-praia.html` (abra no navegador), à espera da avaliação do usuário.
 
 ## Behavior
 O mar usa o relógio de ticks e o vento da core-12. Uma onda passa por quatro momentos:
@@ -37,11 +38,16 @@ O mar usa o relógio de ticks e o vento da core-12. Uma onda passa por quatro mo
 ## Orçamento
 A core-12 reserva 0,15 ms de GPU para toda a água. A meta é que rio e mar juntos caibam nesse valor, já que a câmera raramente vê os dois de perto. É uma estimativa, a conferir depois dos números da core-12. Se passar, reduzir primeiro a espuma distante.
 
+## O que já se sabe
+Medido em 2026-12-24 no protótipo, fora do jogo. Não há número de GPU.
+- **A regra se sustenta.** Em 2 mil ticks, da calmaria à tempestade, a superfície e a espuma nunca andaram mais de uma casa por tick, e a água não passou do limite na areia.
+- Em uma praia de 36 m, um tick leva cerca de 8,5 ms em JavaScript na nuvem, com cerca de 127 mil faces na tempestade. No jogo, o mapa de 128 m pede código nativo fora do quadro e menos detalhe longe da praia.
+
 ## Open defaults
 - ✅ **O mar entra no core, depois da core-12,** e reaproveita o movimento de voxels e o vento (the user, 2026-12-24).
 - ✅ **Visual:** ondas não muito altas, que desabam na praia com voxels brancos de espuma, sem simulação complexa (the user, 2026-12-24).
-- ⚠️ **Altura das ondas:** até 3 voxels (30 cm) na brisa e até 6 (60 cm) na tempestade. A confirmar em um protótipo no navegador, como foi com o rio.
-- ⚠️ **Fim do mar:** ele vai até o horizonte, sumindo na névoa, ou acaba na borda da maquete? Recomendação: até o horizonte, com a parte de fora do mapa simplificada, porque as naus vêm de lá.
+- ⚠️ **Altura das ondas:** até 4 voxels (40 cm) na brisa e até 8 (80 cm) na tempestade. O protótipo tem um controle para escolher.
+- ⚠️ **Fim do mar:** ele vai até o horizonte, sumindo na névoa, ou acaba na borda da maquete? Recomendação: até o horizonte, com a parte de fora do mapa simplificada, porque as naus vêm de lá. O protótipo alterna entre os dois.
 
 ## Acceptance criteria
 

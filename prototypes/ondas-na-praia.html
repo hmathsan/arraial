@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Protótipo descartável: ondas na praia</title>
+<meta name="claude:search" content="Protótipo em 3D de uma praia feita de voxels. Ondas baixas chegam do horizonte, crescem no raso, quebram em cubos brancos de espuma e recuam na areia, em saltos de um cubo por tick, no estilo de pixel art. Dá para mudar a altura das ondas, o vento, a velocidade e onde o mar acaba.">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;font:14px/1.4 system-ui,sans-serif;background:#a9c4d6;color:#fff}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#ui{position:fixed;left:12px;top:12px;background:#1b1f26e8;padding:12px 14px;border-radius:8px;width:236px;max-width:calc(100vw - 52px)}
+#ui summary{font-weight:600;cursor:pointer}
+#ui label{display:block;margin:10px 0 0}#ui input{width:100%;margin:4px 0 0;accent-color:#e08a4a}
+#ui .row{display:flex;gap:8px;margin-top:12px}
+#ui button{flex:1;font:inherit;color:#fff;background:#39424f;border:1px solid #566273;border-radius:6px;padding:7px 4px;cursor:pointer}
+#ui button:hover{background:#465161}#ui :focus-visible{outline:2px solid #e08a4a;outline-offset:2px}
+#info{color:#c3cdd8;font-size:12px;margin:12px 0 0}
+#ui label.chk{display:flex;gap:8px;align-items:center}#ui label.chk input{width:auto;margin:0}
+</style></head><body>
+<canvas id="c" aria-label="Praia em voxels com ondas que quebram na areia"></canvas>
+<details id="ui" open><summary>Ondas na praia</summary>
+<label>Altura das ondas na brisa: <b id="hv"></b><input id="alt" type="range" min="1" max="10" value="4"></label>
+<label>Vento: <b id="wv"></b><input id="wind" type="range" min="0" max="3" value="1"></label>
+<label>Velocidade: <b id="sv"></b><input id="vel" type="range" min="0.1" max="1" step="0.05" value="0.5"></label>
+<label class="chk"><input id="hor" type="checkbox" checked> Mar até o horizonte</label>
+<div class="row"><button id="pause">Pausar</button><button id="step">Andar 1 tick</button></div>
+<p id="info"></p></details>
+<script>
+(()=>{'use strict';
+// Protótipo descartável da spec core-14. Um voxel = 10 cm = 1 unidade; 15 ticks por segundo.
+// Regra testada: em um tick, a superfície sobe ou desce no máximo uma casa, e a espuma que tomba anda no máximo uma casa.
+const $=s=>document.querySelector(s),NX=360,NZ=380,L=14,TPS=15,Q=new URLSearchParams(location.search);
+const hash=(a,b,c)=>{let h=(Math.imul(a,374761393)+Math.imul(b,668265263)+Math.imul(c,2147483647))|0;h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296};
+const clamp=(v,a,b)=>v<a?a:v>b?b:v,smooth=(a,b,x)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x)};
+const noise=(x,z,s)=>{const i=Math.floor(x),k=Math.floor(z),u=smooth(0,1,x-i),v=smooth(0,1,z-k);
+ return(hash(i,k,s)*(1-u)+hash(i+1,k,s)*u)*(1-v)+(hash(i,k+1,s)*(1-u)+hash(i+1,k+1,s)*u)*v};
+const PAL=[0,0x6f9440,0x5f8636,0xb98a5a,0x8d8272,0x6b4a30,0xf1e8d6,0xb5552f,0xa04526,0x2b2622,0x2f5f9e,0xd9c08a,0x86ab4e,0xa3c062,0x5b3d26,0x4d7a2c,0x67953a,0x77706a,
+ 0x1c5f78,0x26788c,0x3f97a0,0x62b4b1,0x93d3c9,0xf6faf6,0xb08f5c,0x9c3b34];
+const GRASS=1,EARTH=5,CLOTH=6,SAND=11,WOOD=14,LEAF=15,DEEP=18,LIGHT=22,FOAM=23,WET=24;
+class Faces{constructor(n=4096){this.a=new Int16Array(n*4);this.n=0}
+ add(x,y,z,d,m,b){let i=this.n*4;if(i>=this.a.length){const o=this.a;this.a=new Int16Array(o.length*2);this.a.set(o)}
+  const a=this.a;a[i]=x;a[i+1]=y;a[i+2]=z;a[i+3]=d|m<<3|b<<8;this.n++}
+ cube(x,y,z,m,b,bottom){this.add(x,y,z,0,m,b);this.add(x,y,z,1,m,b);this.add(x,y,z,2,m,b);if(bottom)this.add(x,y,z,3,m,b);this.add(x,y,z,4,m,b);this.add(x,y,z,5,m,b)}}
+const DIR=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]],shade=(x,y,z)=>hash(x,y,z)*63|0;
+
+// --- Praia: o mar fica em -Z, a terra em +Z. s = distância até a linha da água, positiva mar adentro ---
+const coast=x=>235+12*Math.sin(x/70)+5*Math.sin(x/29+2),REACH=62; // REACH: até onde a água pode subir na areia
+const H=new Int16Array(NX*NZ),shore=new Int16Array(NX);
+for(let x=0;x<NX;x++){shore[x]=Math.round(coast(x));for(let z=0;z<NZ;z++){const e=z-shore[x];
+ H[x+NX*z]=e<=0?L-1-Math.min(12,Math.ceil(-e/11+.01)):L-1+Math.floor(e/11)+Math.round(smooth(70,120,e)*(3+5*noise(x/40,z/40,1)))}}
+const still=new Faces(2e5),vox=new Map(),key=(x,y,z)=>x+NX*(z+NZ*y),put=(x,y,z,m)=>{x=Math.round(x);y=Math.round(y);z=Math.round(z);if(x>=0&&z>=0&&x<NX&&z<NZ&&y>=0)vox.set(key(x,y,z),m)};
+const groundAt=(x,z)=>H[Math.round(x)+NX*Math.round(z)];
+// Barracas de vela, palmeiras e um batel, só para dar escala
+function tent(cx,cz,w,d,h){const y0=groundAt(cx,cz)+1;for(let z=0;z<d;z++)for(let y=-3;y<=h;y++){const half=(h-y)*w/h/2;for(const s of[-1,1])for(let k=0;k<2;k++)put(cx+s*(half+k*.5),y0+y,cz+z,(z%14)<2?25:CLOTH);if(z===d-1)for(let x=-half;x<=half;x++)put(cx+x,y0+y,cz+z,CLOTH)}
+ for(const z of[0,d-1])for(let y=0;y<h+3;y++)put(cx,y0+y,cz+z,WOOD)}
+function palm(cx,cz,h,k){const y0=groundAt(cx,cz)+1;let x=cx;for(let y=0;y<h;y++){x=cx+k*(y/h)**2*12;for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)if(y<8||a*a+b*b<2)put(x+a,y0+y,cz+b,y%5?3:WOOD)}
+ for(let i=0;i<9;i++){const a=i*.698+k;for(let r=0;r<26;r++){const y=y0+h+5*Math.sin(r/9)-r*r*.022,px=x+Math.cos(a)*r,pz=cz+Math.sin(a)*r;put(px,y,pz,LEAF+(r%3?1:0));const w=r>3&&r<24?3:1;for(let q=1;q<=w;q++)for(const s of[-1,1])put(px-Math.sin(a)*q*s,y-q*.6,pz+Math.cos(a)*q*s,LEAF+(q+r&1))}}}
+function boat(cx,cz){const y0=groundAt(cx,cz)+1;for(let u=-24;u<=24;u++){const w=8*Math.sqrt(1-(u/25)**2),lift=(u/24)**4*5;for(let v=-9;v<=9;v++){const a=Math.abs(v);if(a>w)continue;const wall=a>w-1.6;for(let y=0;y<(wall?9:2);y++)if(y>=(a/9)*4)put(cx+u,y0+y+lift,cz+v,y===8?25:y%3===0?WOOD:3)}if(Math.abs(u)%12===6)for(let v=-w;v<=w;v++)put(cx+u,y0+6,cz+v,3)}}
+tent(96,330,30,34,22);tent(150,338,26,30,19);tent(262,328,32,36,24);palm(52,322,58,1);palm(205,340,66,-1);palm(322,332,54,1);palm(190,352,48,1);boat(212,303);
+for(let z=0;z<NZ;z++)for(let x=0;x<NX;x++){const i=x+NX*z,h=H[i],e=z-shore[x],t=e<84+14*noise(x/16,z/16,4)?SAND:hash(x,z,7)<.5?1:2;
+ if(e<=0||e>REACH)still.add(x,h,z,2,t,shade(x,h,z));
+ for(const d of[0,1,4,5]){const a=x+DIR[d][0],b=z+DIR[d][2],o=a<0||b<0||a>=NX||b>=NZ?-1:H[a+NX*b];for(let y=o+1;y<=h;y++)still.add(x,y,z,d,y>h-3?t:EARTH,shade(x,y,z))}
+ if(t<3&&hash(x,z,31)<.16)for(let j=0,n=1+hash(x,z,32)*3|0;j<n;j++)if(!vox.has(key(x,h+1+j,z)))still.cube(x,h+1+j,z,j?12:1,shade(x,1,z))}
+for(const[k,m]of vox){const y=k/(NX*NZ)|0,r=k-y*NX*NZ,x=r%NX,z=r/NX|0;for(let d=0;d<6;d++){const D=DIR[d];if(!vox.has(key(x+D[0],y+D[1],z+D[2])))still.add(x,y,z,d,m,shade(x,y,z))}}
+
+// --- Ondas: uma fórmula diz a altura desejada; cada coluna persegue essa altura uma casa por tick ---
+const P=75,A0=40; // intervalo entre ondas (em casas de percurso) e trecho em que elas freiam ao chegar ao raso
+const travel=s=>s+50*Math.log((s+A0)/A0),bend=x=>10*Math.sin(x/57+run/400)+6*Math.sin(x/23-run/310);
+const size=(x,n)=>Math.max(.15,.75+.35*Math.sin(n*2.4+2*Math.sin(n*.9))+.2*Math.sin(x/37+n*1.9));
+const WIND=[['calmaria',.5],['brisa',1],['vento forte',1.5],['tempestade',2]];
+let run=0,vel=.5,amp=4,want=4,gale=1,galeTo=1,tick=0,moved=0,cost=0;
+const W=new Int16Array(NX*NZ).fill(L),foam=new Float32Array(NX*NZ),wet=new Float32Array(NX*NZ),front=new Int16Array(NX),lace=new Float32Array(NX*NZ);
+for(let z=0;z<NZ;z++)for(let x=0;x<NX;x++)lace[x+NX*z]=clamp(Math.abs(noise(x/7,z/7,61)-.5)*3.2+.22*hash(x,z,62),0,.98);
+const TR=new Float32Array(NZ+40),CAP=new Float32Array(NZ+40);for(let s=0;s<TR.length;s++){TR[s]=travel(s);CAP[s]=1+.8*Math.min(13,s/11)}
+let drops=[];
+function sea(){moved=0;
+ for(let x=0;x<NX;x++){const b=run+bend(x),zs=shore[x];
+  for(let z=0;z<=zs;z++){const i=x+NX*z,s=zs-z,f=(b+TR[s])/P,n=Math.floor(f),u=f-n,big=amp*size(x,n)*(.32+.53*Math.exp(-s/70)),cap=CAP[s],broke=big>cap,a=broke?cap:big;
+   const rise=.09+.2*(1-Math.exp(-s/90)),k=u<rise?smooth(0,1,u/rise):(1-smooth(rise,rise+.5,u)),t=L+Math.round(a*k);
+   const d=Math.sign(t-W[i]);if(d){W[i]+=d;moved++}
+   if(broke&&u<rise+.1&&u>rise*.35){foam[i]=1;
+    if(big<cap*1.7&&u>rise*.6&&u<rise&&a>1.4&&hash(i,tick,3)<.10*vel)drops.push([x,W[i]+1,z,0])}
+   else if(gale>1.4&&k>.85&&hash(x>>2,z>>1,n)<(gale-1.3)*.09)foam[i]=.8;
+   if(foam[i]>0)foam[i]-=vel*(s<30?.016:.021)}
+  // A lâmina de água que sobe na areia e recua
+  const f=b/P,n=Math.floor(f);let r=0;for(let k=0;k<2;k++){const age=(f-n+k)*P,top=(5+3.7*amp*size(x,n-k))*(.85+.3*noise(x/11,(n-k)*3.7,63));r=Math.max(r,age<26?top*(1-(1-age/26)**2):top*(1-((age-26)/48)**1.5)||0)}
+  const go=Math.sign(Math.round(clamp(r,1,REACH))-front[x]);front[x]+=go;if(go)moved++;
+  for(let e=1;e<=REACH;e++){const i=x+NX*(zs+e),c=e<=front[x];if(c){W[i]=H[i]+1;wet[i]=1;if(go>=0&&e>front[x]-2-3*hash(x,n,64))foam[i]=1;else if(go>0&&e>front[x]-14&&hash(i,tick,4)<.03)foam[i]=.7}
+   else{W[i]=H[i];if(wet[i]>0)wet[i]-=vel*.0055}
+   if(foam[i]>0)foam[i]-=vel*(c?.022:.035)}}
+ // Os voxels brancos que tombam da crista: um passo por tick, para a frente e depois para baixo
+ drops=drops.filter(p=>{if(hash(p[0],p[2],tick)>vel*1.7)return true;const a=p[3]++;p[2]++;if(a<3){if(a===0)p[1]++}else p[1]--;moved++;if(p[2]>=NZ)return false;const i=p[0]+NX*p[2];if(p[1]<=W[i]-1||p[3]>30){foam[i]=1;return false}return true})}
+const water=new Faces(3e5);
+function mesh(){water.n=0;const all=!horizon;
+ for(let x=0;x<NX;x++){const lim=shore[x]+REACH;for(let z=0;z<=lim;z++){const i=x+NX*z,s=shore[x]-z,w=W[i],c=s>=0||s>=-front[x],white=foam[i]>lace[i],y=w-1;
+  if(!c){water.add(x,H[i],z,2,white?FOAM:wet[i]>.25+.5*lace[i]?WET:SAND,shade(x,H[i],z));continue}
+  const up=w-L,deep=s>105?0:s>62?1:s>28?2:s>6?3:4,dith=hash(x>>1,z,(run/9|0))<.10?1:0,top=s<0?w:w,m=white?FOAM:Math.min(LIGHT,DEEP+Math.min(4,deep+(up>0?1:0)+(up>amp*.7?1:0)+dith));
+  water.add(x,s<0?w:y,z,2,m,32);
+  for(const d of[0,1,4,5]){const a=x+DIR[d][0],b=z+DIR[d][2];let o;if(a<0||b<0||a>=NX)o=all?H[i]:L-2;else{const j=a+NX*b,t=shore[a]-b;o=t>=0?W[j]-1:t>=-front[a]?W[j]:H[j]}
+   for(let h=o+1;h<=(s<0?w:y);h++)water.add(x,h,z,d,white&&h>=y-1?FOAM:h>=L?LIGHT-(h<y?1:0):DEEP+Math.min(3,deep),32)}}}
+ for(const p of drops)water.cube(p[0],p[1],p[2],FOAM,50,true)}
+
+// --- WebGL2 ---
+const cv=$('#c'),gl=cv.getContext('webgl2',{antialias:true,preserveDrawingBuffer:Q.has('stop')});
+if(!gl)$('#info').textContent='Este navegador não tem WebGL2, então a praia não aparece.';
+const COMMON=`#version 300 es
+precision highp float;precision highp int;`;
+const VS=COMMON+`layout(location=0)in ivec4 f;uniform mat4 vp,sm;uniform vec3 at;uniform vec3 pal[26];out vec3 col;out vec3 nor;out vec4 sh;out vec3 wp;
+void main(){int d=f.w&7,m=(f.w>>3)&31,a=d/2;float b=float((f.w>>8)&63)/63.;vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1);vec3 p=vec3(f.xyz)+at;p[a]+=(d&1)==0?1.:0.;p[(a+1)%3]+=q.x;p[(a+2)%3]+=q.y;
+nor=vec3(0);nor[a]=(d&1)==0?1.:-1.;col=pal[m]*(.88+.24*b);wp=p;sh=sm*vec4(p+nor*.6,1);gl_Position=vp*vec4(p,1);}`;
+const FS=COMMON+`in vec3 col;in vec3 nor;in vec4 sh;in vec3 wp;uniform vec3 sun,eye;uniform float fog;uniform highp sampler2DShadow map;out vec4 o;
+void main(){vec3 s=sh.xyz*.5+.5;float l=0.;for(int i=0;i<4;i++)l+=texture(map,vec3(s.xy+(vec2(i&1,i>>1)-.5)/2048.,s.z-.0012));l*=.25;
+vec3 c=col*(max(dot(nor,sun),0.)*l*vec3(1.35,1.12,.86)+mix(vec3(.20,.18,.15),vec3(.34,.39,.47),nor.y*.5+.5));c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);c=pow(c,vec3(1./2.2));o=vec4(mix(c,vec3(.70,.82,.89),fog*(1.-exp(-pow(distance(wp,eye)/2600.,2.)))),1);}`;
+// Fora do mapa: um plano só, com as mesmas ondas pintadas em blocos que crescem com a distância
+const FAR_VS=COMMON+`uniform mat4 vp;out vec3 wp;void main(){vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;wp=vec3(q.x*9000.+180.,${L}.,q.y*9000.);gl_Position=vp*vec4(wp,1);}`;
+const FAR_FS=COMMON+`in vec3 wp;uniform vec3 eye,pal[26];uniform float run,amp,gale;out vec4 o;
+float h(vec2 p){return fract(sin(dot(mod(p,997.),vec2(12.9898,78.233)))*43758.5453);}
+void main(){if(wp.x>0.&&wp.x<${NX}.&&wp.z>0.&&wp.z<${NZ}.)discard;float d=distance(wp,eye),q=exp2(max(0.,floor(log2(d/420.))));vec2 p=(floor(wp.xz/q)+.5)*q;
+float s=235.+12.*sin(p.x/70.)+5.*sin(p.x/29.+2.)-p.y;vec3 c;
+if(s<0.){float e=-s;c=e<8.?pal[22]:e<24.?pal[24]:e<88.?pal[11]:mix(pal[1],pal[2],step(.5,h(p)));c*=.9+.2*h(p+3.);}
+else{float f=(run+10.*sin(p.x/57.+run/400.)+6.*sin(p.x/23.-run/310.)+s+50.*log((s+40.)/40.))/75.,n=floor(f),u=f-n;
+float z=max(.15,.75+.35*sin(n*2.4+2.*sin(n*.9))+.2*sin(p.x/37.+n*1.9)),big=amp*z*(.32+.53*exp(-s/70.)),cap=1.+.8*min(13.,s/11.);bool br=big>cap;float a=br?cap:big,r=.09+.2*(1.-exp(-s/90.)),k=u<r?smoothstep(0.,r,u):1.-smoothstep(r,r+.5,u);
+float up=floor(a*k+.5),m=s>105.?0.:s>62.?1.:s>28.?2.:s>6.?3.:4.;float fade=exp(-max(0.,d-900.)/1300.);
+m+=((up>0.?1.:0.)+(up>amp*.7?1.:0.))*fade+(h(p+floor(run/9.))<.1?1.:0.)*fade;c=mix(pal[18+int(min(4.,floor(m)))],pal[18+int(min(4.,ceil(m)))],fract(m));
+if(br&&u<r+.18&&u>r*.35||gale>1.4&&k>.85&&h(floor(p/vec2(4.,2.))+n)<(gale-1.3)*.09)c=pal[23];}
+c*=vec3(1.18,1.08,.98);c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);c=pow(c,vec3(1./2.2));o=vec4(mix(c,vec3(.70,.82,.89),1.-exp(-pow(d/2600.,2.))),1);}`;
+let G=null;
+function initGL(){const prog=(v,f)=>{const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));return p};
+ const uni=p=>new Proxy({},{get:(o,k)=>o[k]??=gl.getUniformLocation(p,k)});
+ const main=prog(VS,FS),dep=prog(VS,COMMON+'void main(){}');
+ const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,2048,2048);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);for(const k of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+ const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,tex,0);gl.drawBuffers([gl.NONE]);
+ const pal=new Float32Array(78);PAL.forEach((c,i)=>{for(let k=0;k<3;k++)pal[i*3+k]=Math.pow((c>>(16-8*k)&255)/255,2.2)});
+ const buf=f=>{const vao=gl.createVertexArray(),b=gl.createBuffer();gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(0);gl.vertexAttribIPointer(0,4,gl.SHORT,0,0);gl.vertexAttribDivisor(0,1);const o={vao,b,n:0,up(){gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,f.a.subarray(0,f.n*4),gl.DYNAMIC_DRAW);o.n=f.n}};o.up();return o};
+ const far=prog(FAR_VS,FAR_FS);G={main:[main,uni(main)],dep:[dep,uni(dep)],far:[far,uni(far)],fb,pal,still:buf(still),water:buf(water)};gl.enable(gl.DEPTH_TEST)}
+const mul=(a,b)=>{const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o};
+const norm=v=>{const l=Math.hypot(...v);return v.map(a=>a/l)},cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const look=(e,t)=>{const z=norm(e.map((v,i)=>v-t[i])),x=norm(cross([0,1,0],z)),y=cross(z,x);return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,e),-dot(y,e),-dot(z,e),1])};
+const SUN=norm([-.55,.62,.3]),C=[NX/2,14,NZ/2],ortho=(w,n,f)=>new Float32Array([1/w,0,0,0,0,1/w,0,0,0,0,-2/(f-n),0,0,0,-(f+n)/(f-n),1]);
+const SM=mul(ortho(275,10,800),look(C.map((v,i)=>v+SUN[i]*400),C));
+const cam={yaw:-.5,pitch:.27,dist:215,at:[190,14,196]};let horizon=true;
+function draw(){const dpr=Math.min(devicePixelRatio||1,2),w=cv.clientWidth*dpr|0,h=cv.clientHeight*dpr|0;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+ const cp=Math.cos(cam.pitch),eye=[cam.at[0]+Math.sin(cam.yaw)*cp*cam.dist,Math.max(42,cam.at[1]+Math.sin(cam.pitch)*cam.dist),cam.at[2]+Math.cos(cam.yaw)*cp*cam.dist],t=1/Math.tan(17*Math.PI/180*Math.max(1,Math.min(1.9,h/w*.95))),n=6,f=9000;
+ const PR=new Float32Array([t*h/w,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0]),VP=mul(PR,look(eye,cam.at));
+ for(const pass of[0,1]){const[p,u]=pass?G.main:G.dep;gl.useProgram(p);gl.bindFramebuffer(gl.FRAMEBUFFER,pass?null:G.fb);gl.viewport(0,0,pass?w:2048,pass?h:2048);gl.clearColor(.70,.82,.89,1);gl.clear(pass?gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT:gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(u.vp,false,pass?VP:SM);if(pass){gl.uniformMatrix4fv(u.sm,false,SM);gl.uniform3fv(u.sun,SUN);gl.uniform3fv(u.eye,eye);gl.uniform1f(u.fog,horizon?1:0)}gl.uniform3fv(u.pal,G.pal);gl.uniform3f(u.at,0,0,0);
+  for(const o of[G.still,G.water]){gl.bindVertexArray(o.vao);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,o.n)}}
+ if(horizon){const[p,u]=G.far;gl.useProgram(p);gl.bindVertexArray(G.none??=gl.createVertexArray());gl.uniformMatrix4fv(u.vp,false,VP);gl.uniform3fv(u.pal,G.pal);gl.uniform3fv(u.eye,eye);gl.uniform1f(u.run,run);gl.uniform1f(u.amp,amp);gl.uniform1f(u.gale,gale);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}}
+
+// --- Relógio: a câmera é livre; o mundo só muda no tick ---
+let paused=false,last=0,acc=0;
+function advance(render=true){const a=performance.now();tick++;run+=vel;gale+=clamp(galeTo-gale,-.006,.006);amp+=clamp(want*gale-amp,-.03,.03);sea();if(render){mesh();if(G)G.water.up()}cost+=(performance.now()-a-cost)*.1}
+const label=()=>{const h=+$('#alt').value,w=WIND[+$('#wind').value];want=h;galeTo=w[1];vel=+$('#vel').value;horizon=$('#hor').checked;$('#hv').textContent=h*10+' cm';$('#wv').textContent=w[0];$('#sv').textContent=Math.round(vel*100)+'%';$('#pause').textContent=paused?'Continuar':'Pausar'};
+const info=()=>{$('#info').textContent=`Ondas de até ${Math.round(amp*1.1)*10} cm agora. O mar leva alguns segundos para acompanhar o vento. Arraste para girar, use a roda ou dois dedos para aproximar.`};
+$('#ui').addEventListener('input',()=>{label();mesh();if(G)G.water.up();info()});$('#pause').onclick=()=>{paused=!paused;label()};$('#step').onclick=()=>{paused=true;label();advance();info()};
+const ptr=new Map();let pinch=0;cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);pinch=0};cv.onpointerup=cv.onpointercancel=e=>{ptr.delete(e.pointerId);pinch=0};
+const zoom=k=>{cam.dist=clamp(cam.dist*k,60,800)};
+cv.onpointermove=e=>{const p=ptr.get(e.pointerId);if(!p)return;const dx=e.clientX-p[0],dy=e.clientY-p[1];p[0]=e.clientX;p[1]=e.clientY;
+ if(ptr.size===1){cam.yaw-=dx*.006;cam.pitch=clamp(cam.pitch+dy*.005,.12,1.35)}else{const[a,b]=[...ptr.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)zoom(pinch/d);pinch=d}};
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))},{passive:false});
+if(innerWidth<600)$('#ui').open=false;label();for(let i=0;i<400;i++)advance(false);cost=0;mesh();info();if(gl)initGL();
+function loop(t){const step=1000/TPS;acc=Math.min(acc+(t-last),step*3);last=t;if(paused)acc=0;let n=0;while(acc>=step&&n++<2){acc-=step;advance();if(tick%5===0)info()}if(G)draw();requestAnimationFrame(loop)}
+window.proto={advance,draw,cam,W,H,front,shore,NX,NZ,REACH,label,get drops(){return drops},get stats(){return{tick,moved,cost,amp,still:still.n,water:water.n,drops:drops.length}}};
+if(!Q.has('stop'))requestAnimationFrame(t=>{last=t;loop(t)});
+})();
+</script></body></html>
