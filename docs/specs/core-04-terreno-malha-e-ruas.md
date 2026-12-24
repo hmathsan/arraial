@@ -61,7 +61,7 @@ Dar ao player um terreno com colinas suaves e uma Malha irregular sobre a qual e
 **Teste intermitente da core-03:** `comodo_fica_escuro_ate_abrir_uma_parede` às vezes falha por pouco (111 a 112,3, com o limite em 112,6). Falhou em 2 de 3 rodadas no commit anterior à core-04 e em 3 de 3 rodadas isoladas depois dela, mas passou na última rodada completa. Não foi alterado.
 
 **Medição** (cena `streets`, RTX 5070, Vulkan, 1920×1080, release, rodada válida): GPU com mediana de **1,25 ms** e p95 de 1,75 ms, com a meta em 2,7 ms. A cena tem 252.898 faces, 26 MiB de malhas e 116 mil pontos de luz.
-- Confirmar uma Rua que atravessa o mapa custa cerca de 15 ms de CPU só no lado do mapa (1,5 ms para a Malha e 13 ms para os voxels, medidos fora do jogo), uma vez, ao soltar o botão. **O total no jogo ainda não foi medido direito:** soma refazer as malhas e a luz, e a única rodada deu 37 ms com uma compilação ao mesmo tempo. A core-07 pede no máximo 8 ms por quadro ao arrastar: lá será preciso dividir isso em vários quadros.
+- **Confirmar uma Rua que atravessa o mapa trava um quadro por 62 a 73 ms** (medido no jogo durante a core-05, com a máquina livre, em 4 de 4 Ruas longas). Só 15 ms são do mapa (1,5 ms para a Malha e 13 ms para os voxels); o resto, ainda não separado, é refazer as malhas e a luz. A core-07 pede no máximo 8 ms por quadro ao arrastar: lá será preciso dividir isso em vários quadros.
 - A prévia custa cerca de 5 ms, só nos quadros em que o traçado entra em outra Célula.
 
 **Como funciona**

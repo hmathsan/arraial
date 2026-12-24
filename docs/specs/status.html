@@ -1097,7 +1097,7 @@ main {
 </main>
 
 <script>
-const UPDATED = "2026-12-23";
+const UPDATED = "2026-12-24";
 
 const STATUS = {
   done:    { label: "Done", icon: "✓" },
@@ -1115,9 +1115,9 @@ const SPECS = [
   ["core", "1. Base técnica", "core-02-voxels-malhas-e-lod.md", "core-02 Voxels, malhas e LOD", "done", "Aprovada em 2026-12-23, com a troca de LOD a 170 m. 13 testes. 50 casas em 1,04 ms de GPU na RTX 5070 (meta 2,7 ms)"],
   ["core", "1. Base técnica", "core-03-prototipo-medido-de-gi.md", "core-03 Protótipo medido de GI", "done", "Aprovada em 2026-12-23, com o Ultra como padrão. GI em 0,46 ms na RTX 5070 (limite 0,5 ms), quadro em 1,54 ms. 28 testes; cômodo fechado sem vazamento. Nível Ultra por software: +0,48 ms só enquanto a luz muda. Traçado por hardware arquivado no ADR 0003"],
 
-  ["core", "2. Construir", "core-04-terreno-malha-e-ruas.md", "core-04 Terreno, Malha e Ruas", "done", "Aprovada em 2026-12-23. 11 testes novos, com 100 seeds; mapa com Ruas em 1,25 ms de GPU na RTX 5070 (meta 2,7 ms)"],
-  ["core", "2. Construir", "core-05-lotes.md", "core-05 Lotes", "refine", "2 ⚠️: Lote inválido e edição de Lote pronto", true],
-  ["core", "2. Construir", "core-06-casa-terrea-caiada.md", "core-06 Casa térrea caiada", "blocked", "Depende de core-05. 4 ⚠️: posição no Lote, quando geminar, quem faz os props e controle do player"],
+  ["core", "2. Construir", "core-04-terreno-malha-e-ruas.md", "core-04 Terreno, Malha e Ruas", "done", "Aprovada em 2026-12-23. 11 testes novos, com 100 seeds; mapa com Ruas em 1,25 ms de GPU na RTX 5070 (meta 2,7 ms). Confirmar uma Rua longa trava um quadro por 62 a 73 ms: a dividir na core-07"],
+  ["core", "2. Construir", "core-05-lotes.md", "core-05 Lotes", "done", "Aprovada em 2026-12-24. 6 testes novos; contorno sem falhas em 100 seeds"],
+  ["core", "2. Construir", "core-06-casa-terrea-caiada.md", "core-06 Casa térrea caiada", "refine", "4 ⚠️: posição no Lote, quando geminar, quem faz os props e controle do player", true],
   ["core", "2. Construir", "core-07-readaptacao.md", "core-07 Readaptação", "blocked", "Depende de core-06. 2 ⚠️: Rua sobre Lote ocupado e transição"],
 
   ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água e costa", "blocked", "Depende de core-04 e core-06. 2 ⚠️: costa ou rio primeiro e quem escolhe o ponto de chegada"],
@@ -1129,7 +1129,7 @@ const SPECS = [
 ];
 
 const NEXT = [
-  "Confirmar os 2 ⚠️ de core-05 (Lote inválido e edição de Lote pronto).",
+  "Confirmar os 4 ⚠️ de core-06 (posição no Lote, quando geminar, quem faz os props e controle do player).",
 ];
 
 /* ── UI Implementation (no edits needed when updating specs) ──── */

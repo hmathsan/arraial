@@ -31,6 +31,10 @@ const SCENES: &[Scene] = &[
         name: "streets",
         setup: scene::streets,
     },
+    Scene {
+        name: "lots",
+        setup: scene::lots,
+    },
 ];
 
 struct Args {

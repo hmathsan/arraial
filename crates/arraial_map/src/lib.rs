@@ -1,12 +1,15 @@
-//! O mapa (core-04): relevo, Malha e Ruas.
+//! O mapa: relevo, Malha e Ruas (core-04) e Lotes (core-05).
 //!
 //! A verdade é a descrição: os knobs (com a seed) e a lista ordenada de ações (ADR 0001). Os voxels
 //! saem dela por [`Map::voxelize`]. Este crate não conhece câmera, entrada nem render.
 
 mod grid;
+mod lot;
 mod noise;
 #[cfg(test)]
 mod tests;
+
+use std::collections::BTreeMap;
 
 use arraial_voxel::{GROUND_BOTTOM, MAP, VOXEL, VoxelWorld};
 use bevy::prelude::*;
@@ -14,6 +17,7 @@ use bevy::tasks::ComputeTaskPool;
 use serde::{Deserialize, Serialize};
 
 pub use grid::{AREA, Grid, HALF, MIN_WIDTH, Stroke};
+pub use lot::{Building, Facade, Lot, LotKnobs, Problem};
 
 const GRASS: u8 = 1;
 const STREET: u8 = 3;
@@ -97,11 +101,16 @@ pub enum Action {
     /// Células na ordem do traçado.
     Draw(Vec<u32>),
     Erase(Vec<u32>),
+    /// As Células do Lote passam a ser estas: cria, aumenta ou reduz. Nenhuma, remove.
+    Build {
+        lot: u32,
+        cells: Vec<u32>,
+    },
 }
 
 impl Action {
     pub fn cells(&self) -> &[u32] {
-        let (Self::Draw(cells) | Self::Erase(cells)) = self;
+        let (Self::Draw(cells) | Self::Erase(cells) | Self::Build { cells, .. }) = self;
         cells
     }
 }
@@ -115,8 +124,9 @@ pub struct Map {
     grid: Grid,
     actions: Vec<Action>,
     street: Vec<bool>,
-    /// Células com algo construído que não é Rua. A core-05 preenche.
-    occupied: Vec<bool>,
+    lots: BTreeMap<u32, Lot>,
+    /// O Lote de cada Célula: os cantos dela não se movem mais e nenhuma Rua a ocupa.
+    lot_of: Vec<Option<u32>>,
     /// Quanto as Ruas erguem ou cortam o relevo em cada canto da Malha, em metros.
     lift: Vec<f32>,
 }
@@ -139,7 +149,8 @@ impl Map {
         Self {
             actions: Vec::new(),
             street: vec![false; grid.cells.len()],
-            occupied: vec![false; grid.cells.len()],
+            lots: BTreeMap::new(),
+            lot_of: vec![None; grid.cells.len()],
             lift: vec![0.0; grid.vertices.len()],
             grid,
             knobs,
@@ -171,16 +182,20 @@ impl Map {
         self.street[cell as usize]
     }
 
-    /// Marca uma Célula como construída: os cantos dela não se movem mais e nenhuma Rua a ocupa.
-    pub fn set_occupied(&mut self, cell: u32, occupied: bool) {
-        self.occupied[cell as usize] = occupied;
-    }
-
     /// Aplica uma ação e devolve as áreas cujos voxels mudaram.
     pub fn apply(&mut self, mut action: Action) -> Vec<Area> {
-        let (Action::Draw(cells) | Action::Erase(cells)) = &mut action;
-        cells.retain(|&c| self.occupied.get(c as usize) == Some(&false));
         let draw = matches!(action, Action::Draw(_));
+        match &mut action {
+            Action::Build { lot, cells } => {
+                if self.set_lot(*lot, cells) {
+                    self.actions.push(action);
+                }
+                return Vec::new();
+            }
+            Action::Draw(cells) | Action::Erase(cells) => {
+                cells.retain(|&c| self.lot_of.get(c as usize) == Some(&None));
+            }
+        }
         let cells = action.cells();
         if cells.iter().all(|&c| self.is_street(c) == draw) {
             return Vec::new();
@@ -191,8 +206,8 @@ impl Map {
             let fixed: Vec<bool> = self
                 .street
                 .iter()
-                .zip(&self.occupied)
-                .map(|(&street, &occupied)| street || occupied)
+                .zip(&self.lot_of)
+                .map(|(&street, lot)| street || lot.is_some())
                 .collect();
             let MapKnobs {
                 relax_strength,

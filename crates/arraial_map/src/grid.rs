@@ -264,6 +264,60 @@ impl Grid {
             .position(|&n| n == Some(b))
     }
 
+    /// Células de `from` ligadas a `start` por arestas, passando só por `from`. As duas listas em
+    /// ordem crescente.
+    pub fn connected(&self, start: u32, from: &[u32]) -> Vec<u32> {
+        let mut found = std::collections::BTreeSet::new();
+        let mut stack = vec![start];
+        while let Some(c) = stack.pop() {
+            if from.binary_search(&c).is_ok() && found.insert(c) {
+                stack.extend(self.neighbors[c as usize].into_iter().flatten());
+            }
+        }
+        found.into_iter().collect()
+    }
+
+    /// Contorno de `cells` (em ordem crescente e ligadas por arestas): laços de arestas
+    /// `(Célula, k)`, o de fora com área positiva e os buracos com área negativa.
+    pub fn outline(&self, cells: &[u32]) -> Vec<Vec<(u32, usize)>> {
+        let mut open: Vec<(u32, usize)> = cells
+            .iter()
+            .flat_map(|&c| (0..4).map(move |k| (c, k)))
+            .filter(|&(c, k)| {
+                self.neighbors[c as usize][k].is_none_or(|n| cells.binary_search(&n).is_err())
+            })
+            .collect();
+        let ends = |(c, k): (u32, usize)| {
+            let cell = self.cells[c as usize];
+            (cell[k], cell[(k + 1) % 4])
+        };
+        let at = |v: u32| self.vertices[v as usize];
+        let mut loops = Vec::new();
+        while let Some(first) = (!open.is_empty()).then(|| open.remove(0)) {
+            let mut edges = vec![first];
+            let (start, mut tip) = ends(first);
+            let mut from = start;
+            while tip != start {
+                // Onde duas Células só se tocam pela quina há duas saídas. A primeira a girar pelo
+                // lado de fora separa o buraco do contorno, e nenhum laço repete um canto.
+                let back = at(from) - at(tip);
+                let turn = |i: &usize| {
+                    back.angle_to(at(ends(open[*i]).1) - at(tip))
+                        .rem_euclid(std::f32::consts::TAU)
+                };
+                let next = (0..open.len())
+                    .filter(|&i| ends(open[i]).0 == tip)
+                    .min_by(|a, b| turn(a).total_cmp(&turn(b)))
+                    .expect("todo contorno fecha");
+                let next = open.remove(next);
+                (from, tip) = ends(next);
+                edges.push(next);
+            }
+            loops.push(edges);
+        }
+        loops
+    }
+
     /// Move um canto até onde as Células em volta continuam válidas.
     fn try_move(&mut self, v: usize, mut delta: Vec2) {
         let old = self.vertices[v];
@@ -410,14 +464,14 @@ pub struct Stroke {
     pub cells: Vec<u32>,
     last: Option<Vec2>,
     /// Guarda tudo por onde passou, com repetições, em vez de manter a Rua fina.
-    all: bool,
+    brush: bool,
 }
 
 impl Stroke {
-    /// Traçado de apagar: vale cada Célula por onde o cursor passou.
-    pub fn erasing() -> Self {
+    /// Traçado de apagar e de pintar Lotes: vale cada Célula por onde o cursor passou.
+    pub fn brush() -> Self {
         Self {
-            all: true,
+            brush: true,
             ..Self::default()
         }
     }
@@ -457,7 +511,7 @@ impl Stroke {
     /// Voltar sobre os próprios passos os desfaz, e um desvio de uma ou duas Células é cortado:
     /// a Rua fica com uma Célula de largura mesmo com a mão tremida.
     fn push(&mut self, grid: &Grid, cell: u32) {
-        if self.all {
+        if self.brush {
             self.cells.push(cell);
             return;
         }

@@ -1,9 +1,9 @@
-//! Construir no mapa (core-04): mostrar a Malha, traçar e apagar Ruas.
+//! Construir no mapa: mostrar a Malha, traçar e apagar Ruas (core-04), pintar Lotes (core-05).
 //!
-//! Controles: B liga e desliga a construção; arrastar com o botão esquerdo traça uma Rua; com Shift,
-//! apaga; Esc cancela o traçado.
+//! Controles: B liga e desliga a construção e Tab troca entre Rua e Lote. Arrastar com o botão
+//! esquerdo traça ou pinta; com Shift, apaga; Delete remove o Lote sob o cursor; Esc cancela.
 
-use arraial_map::{Action, Map, MapKnobs, Stroke};
+use arraial_map::{Action, LotKnobs, Map, MapKnobs, Problem, Stroke};
 use arraial_voxel::{VoxelKnobs, VoxelWorld};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -16,6 +16,10 @@ use crate::camera::{CameraControl, CameraState};
 const CLEARANCE: f32 = 1.0;
 /// Altura da Malha e da prévia sobre o chão: acima dos degraus de voxel.
 const LIFT: f32 = 0.12;
+/// Os contornos ficam por cima das linhas da Malha, que passam no mesmo lugar.
+const IN_FRONT: f32 = -0.002;
+/// Comprimento da seta da Fachada, em metros.
+const ARROW: f32 = 2.2;
 
 /// O que o mapa precisa em qualquer modo, inclusive na medição.
 pub fn map_plugin(app: &mut App) {
@@ -37,20 +41,70 @@ pub fn input_plugin(app: &mut App) {
         .add_systems(Startup, spawn_overlay)
         .add_systems(
             Update,
-            (control.after(rebuild), draw)
+            (control.after(rebuild), draw, follow_cursor)
                 .chain()
                 .run_if(resource_exists::<Map>),
         );
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Tool {
+    #[default]
+    Street,
+    Lot,
+}
+
 #[derive(Resource, Default, PartialEq, Clone)]
 pub struct Builder {
     active: bool,
+    tool: Tool,
     erase: bool,
     /// Traçado em andamento.
     stroke: Option<Stroke>,
     /// Célula sob o cursor.
     hover: Option<u32>,
+}
+
+impl Builder {
+    /// O que soltar o botão agora faria e o que o impede. A prévia e a confirmação usam a mesma conta.
+    fn plan(&self, map: &Map, knobs: &LotKnobs) -> Option<(Action, Option<Problem>)> {
+        let cells = &self.stroke.as_ref()?.cells;
+        let (lot, cells) = match (self.tool, self.erase) {
+            (Tool::Street, false) => return Some((Action::Draw(cells.clone()), None)),
+            (Tool::Street, true) => return Some((Action::Erase(cells.clone()), None)),
+            (Tool::Lot, false) => map.painted(cells)?,
+            (Tool::Lot, true) => map.trimmed(cells)?,
+        };
+        let problem = map.lot_problem(knobs, &cells);
+        Some((Action::Build { lot, cells }, problem))
+    }
+
+    /// Células a destacar: as do traçado ou, sem ele, o que está sob o cursor.
+    fn marked(&self, map: &Map, action: Option<&Action>) -> Vec<u32> {
+        let lot = |lot: &u32| map.lots().get(lot).map_or(vec![], |l| l.cells.clone());
+        let mut cells = match action {
+            Some(Action::Build { lot: id, cells }) if self.erase => {
+                let mut removed = lot(id);
+                removed.retain(|c| !cells.contains(c));
+                removed
+            }
+            Some(Action::Build { cells, .. }) => cells.clone(),
+            Some(Action::Draw(cells) | Action::Erase(cells)) => {
+                // Um Lote no caminho não vira Rua.
+                let free = cells.iter().copied().filter(|&c| map.lot_at(c).is_none());
+                free.collect()
+            }
+            None if self.stroke.is_some() => vec![],
+            None => match self.hover {
+                Some(c) if self.tool == Tool::Lot => map.lot_at(c).map_or(vec![c], |id| lot(&id)),
+                hover => hover.into_iter().collect(),
+            },
+        };
+        // Uma Célula repetida ficaria com a cor dobrada.
+        cells.sort_unstable();
+        cells.dedup();
+        cells
+    }
 }
 
 /// Refaz o mapa quando os knobs mudam e o mundo quando o tamanho do pedaço muda.
@@ -69,7 +123,7 @@ fn rebuild(
     if changed {
         let mut actions = map.actions();
         if !knobs.same_grid(map.knobs()) && !actions.is_empty() {
-            warn!("a Malha mudou: as Ruas foram apagadas");
+            warn!("a Malha mudou: as Ruas e os Lotes foram apagados");
             actions = &[];
         }
         *map = Map::replay(knobs.clone(), actions);
@@ -89,11 +143,13 @@ fn follow_ground(map: Res<Map>, mut state: ResMut<CameraState>) {
     state.target.height = pose.height;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn control(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform)>,
+    knobs: Res<LotKnobs>,
     mut builder: ResMut<Builder>,
     mut map: ResMut<Map>,
     mut world: ResMut<VoxelWorld>,
@@ -102,6 +158,7 @@ fn control(
     if keys.just_pressed(KeyCode::KeyB) {
         next = Builder {
             active: !builder.active,
+            tool: builder.tool,
             ..default()
         };
     }
@@ -116,10 +173,16 @@ fn control(
             .and_then(|ray| map.raycast(ray.origin, *ray.direction));
         if next.stroke.is_none() {
             next.erase = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+            if keys.just_pressed(KeyCode::Tab) {
+                next.tool = match next.tool {
+                    Tool::Street => Tool::Lot,
+                    Tool::Lot => Tool::Street,
+                };
+            }
         }
         if buttons.just_pressed(MouseButton::Left) {
-            next.stroke = Some(if next.erase {
-                Stroke::erasing()
+            next.stroke = Some(if next.erase || next.tool == Tool::Lot {
+                Stroke::brush()
             } else {
                 Stroke::default()
             });
@@ -129,14 +192,19 @@ fn control(
             stroke.extend(map.grid(), point);
         }
         next.hover = point.and_then(|p| map.grid().cell_at(p));
-        if !buttons.pressed(MouseButton::Left)
-            && let Some(stroke) = next.stroke.take()
-        {
-            let action = if next.erase {
-                Action::Erase(stroke.cells)
-            } else {
-                Action::Draw(stroke.cells)
-            };
+        let action = if next.stroke.is_none() {
+            next.hover
+                .filter(|_| next.tool == Tool::Lot && keys.just_pressed(KeyCode::Delete))
+                .and_then(|c| map.lot_at(c))
+                .map(|lot| Action::Build { lot, cells: vec![] })
+        } else if !buttons.pressed(MouseButton::Left) {
+            let plan = next.plan(&map, &knobs);
+            next.stroke = None;
+            plan.and_then(|(action, problem)| problem.is_none().then_some(action))
+        } else {
+            None
+        };
+        if let Some(action) = action {
             let areas = map.apply(action);
             map.voxelize(&mut world, &areas);
         }
@@ -144,59 +212,99 @@ fn control(
     builder.set_if_neq(next);
 }
 
-/// As linhas da Malha, o preenchimento da prévia e a ajuda.
-#[derive(Component)]
-struct Lines;
-#[derive(Component)]
-struct Fill;
-#[derive(Component)]
-struct Help;
+/// O que se desenha por cima do mapa.
+#[derive(Resource)]
+struct Overlay {
+    /// Linhas da Malha.
+    grid: Entity,
+    /// Contorno dos Lotes e o lado da Fachada de cada um.
+    lots: Entity,
+    facades: Entity,
+    /// Células em destaque.
+    fill: (Entity, Handle<Mesh>, Handle<StandardMaterial>),
+    help: Entity,
+    /// Junto ao cursor: por que o Lote não pode ser confirmado.
+    reason: Entity,
+}
 
 fn spawn_overlay(
     mut commands: Commands,
     mut gizmos: ResMut<Assets<GizmoAsset>>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    commands.spawn((
-        Lines,
-        Gizmo {
+    let mut lines = |depth_bias: f32| {
+        let gizmo = Gizmo {
             handle: gizmos.add(GizmoAsset::default()),
             line_config: GizmoLineConfig {
                 width: 1.5,
                 ..default()
             },
-            depth_bias: 0.0,
-        },
-    ));
-    commands.spawn((
-        Fill,
-        Mesh3d(meshes.add(fill_mesh(&[]))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            ..default()
-        })),
-        bevy::camera::visibility::NoFrustumCulling,
-        bevy::light::NotShadowCaster,
-        bevy::light::NotShadowReceiver,
-    ));
-    commands.spawn((
-        Help,
-        Text::default(),
-        TextFont::from_font_size(15.0),
-        TextShadow {
-            offset: Vec2::splat(1.5),
-            ..default()
-        },
-        Node {
+            depth_bias,
+        };
+        commands.spawn(gizmo).id()
+    };
+    let (grid, lots, facades) = (lines(0.0), lines(IN_FRONT), lines(IN_FRONT));
+    let mesh = meshes.reserve_handle();
+    let material = materials.add(StandardMaterial {
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        ..default()
+    });
+    let fill = commands
+        .spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Visibility::Hidden,
+            bevy::camera::visibility::NoFrustumCulling,
+            bevy::light::NotShadowCaster,
+            bevy::light::NotShadowReceiver,
+        ))
+        .id();
+    let mut text = |size: f32| {
+        let node = Node {
             position_type: PositionType::Absolute,
             left: px(14),
-            bottom: px(12),
             ..default()
-        },
-    ));
+        };
+        let shadow = TextShadow {
+            offset: Vec2::splat(1.5),
+            ..default()
+        };
+        let font = TextFont::from_font_size(size);
+        commands.spawn((Text::default(), font, shadow, node)).id()
+    };
+    let (help, reason) = (text(15.0), text(18.0));
+    commands
+        .entity(help)
+        .entry::<Node>()
+        .and_modify(|mut node| {
+            node.bottom = px(12);
+        });
+    commands.insert_resource(Overlay {
+        grid,
+        lots,
+        facades,
+        fill: (fill, mesh, material),
+        help,
+        reason,
+    });
+}
+
+fn follow_cursor(
+    window: Single<&Window, With<PrimaryWindow>>,
+    overlay: Res<Overlay>,
+    mut nodes: Query<&mut Node>,
+) {
+    if let (Some(at), Ok(mut node)) = (window.cursor_position(), nodes.get_mut(overlay.reason)) {
+        // Sem sair da janela nem cobrir a ajuda.
+        let left = px((at.x + 20.0).min(window.width() - 460.0).max(0.0));
+        let top = px((at.y + 16.0).min(window.height() - 60.0).max(0.0));
+        if (node.left, node.top) != (left, top) {
+            (node.left, node.top) = (left, top);
+        }
+    }
 }
 
 /// Pontos por lado de uma Célula na prévia.
@@ -225,55 +333,106 @@ fn fill_mesh(patches: &[Vec<Vec3>]) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// Redesenha a Malha e a prévia quando algo muda.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+/// Redesenha a Malha, os Lotes e a prévia quando algo muda.
+#[allow(clippy::too_many_arguments)]
 fn draw(
     builder: Res<Builder>,
     map: Res<Map>,
-    lines: Single<&Gizmo, With<Lines>>,
-    fill: Single<(&Mesh3d, &MeshMaterial3d<StandardMaterial>), With<Fill>>,
-    mut help: Single<&mut Text, With<Help>>,
+    knobs: Res<LotKnobs>,
+    overlay: Res<Overlay>,
+    mut lines: Query<&mut Gizmo>,
+    mut texts: Query<&mut Text>,
+    mut shown: Query<&mut Visibility>,
     mut gizmos: ResMut<Assets<GizmoAsset>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut drawn: Local<Option<(bool, bool, Vec<u32>, Option<u32>)>>,
+    mut drawn: Local<Option<Builder>>,
 ) {
     // Mover o mouse dentro da mesma Célula não muda nada na tela.
-    let mut cells = builder.stroke.as_ref().map_or(vec![], |s| s.cells.clone());
-    if builder.erase {
-        // Uma Célula repetida ficaria com a cor dobrada.
-        cells.sort_unstable();
-        cells.dedup();
-    }
-    let hover = builder.hover.filter(|_| cells.is_empty());
-    let now = Some((builder.active, builder.erase, cells.clone(), hover));
-    if *drawn == now && !map.is_changed() {
+    let same = drawn.as_ref().is_some_and(|old| {
+        let cells = |b: &Builder| b.stroke.as_ref().map(|s| s.cells.clone());
+        (old.active, old.tool, old.erase, old.hover, cells(old))
+            == (
+                builder.active,
+                builder.tool,
+                builder.erase,
+                builder.hover,
+                cells(&builder),
+            )
+    });
+    if same && !map.is_changed() && !knobs.is_changed() {
         return;
     }
-    *drawn = now;
-    help.0 = match (builder.active, builder.erase) {
-        (false, _) => "B: construir".into(),
-        (true, false) => "Arrastar: nova Rua   Shift: apagar   Esc: cancelar   B: sair".into(),
-        (true, true) => "Arrastar: apagar Rua   Esc: cancelar   B: sair".into(),
+    *drawn = Some(builder.clone());
+
+    let (action, problem) = builder.plan(&map, &knobs).unzip();
+    let problem = problem.flatten();
+    let help = match (builder.active, builder.tool, builder.erase) {
+        (false, ..) => "B: construir",
+        (_, Tool::Street, false) => {
+            "RUA   Arrastar: nova Rua   Shift: apagar   Tab: Lote   Esc: cancelar   B: sair"
+        }
+        (_, Tool::Street, true) => "RUA   Arrastar: apagar Rua   Esc: cancelar   B: sair",
+        (_, Tool::Lot, false) => {
+            "LOTE   Arrastar: pintar ou aumentar   Shift: retirar   Delete: remover   Tab: Rua   Esc: cancelar   B: sair"
+        }
+        (_, Tool::Lot, true) => "LOTE   Arrastar: retirar do Lote   Esc: cancelar   B: sair",
+    };
+    for (entity, text) in [
+        (overlay.help, help.to_owned()),
+        (
+            overlay.reason,
+            problem.map_or(String::new(), |p| p.to_string()),
+        ),
+    ] {
+        if let Ok(mut old) = texts.get_mut(entity) {
+            old.0 = text;
+        }
+    }
+
+    let marked = if builder.active {
+        builder.marked(&map, action.as_ref())
+    } else {
+        vec![]
     };
     // A prévia é o resultado exato: a mesma ação aplicada a uma cópia.
     let mut preview = std::borrow::Cow::Borrowed(&*map);
-    if !cells.is_empty() && !builder.erase {
-        preview.to_mut().apply(Action::Draw(cells.clone()));
+    let mut edited = None;
+    let mut cuts = false;
+    match action {
+        Some(Action::Build { lot, .. }) => edited = Some(lot),
+        Some(Action::Draw(_)) => cuts = true,
+        _ => {}
     }
-    let previewing = matches!(preview, std::borrow::Cow::Owned(_));
+    if let Some(action @ (Action::Draw(_) | Action::Build { .. })) = action {
+        preview.to_mut().apply(action);
+    }
     // O chão que se vê ainda é o antigo: onde a Rua vai cortar, a prévia fica por cima dele.
-    let point = |cell: u32, u: f32, v: f32| {
-        let mut p = preview.point(cell, Vec2::new(u, v));
-        if previewing {
+    let point = |cell: u32, uv: Vec2| {
+        let mut p = preview.point(cell, uv);
+        if cuts {
             p.y = p.y.max(map.surface_near(cell, p.xz()));
         }
         p + Vec3::Y * LIFT
     };
+    let edge = |(cell, k): (u32, usize)| {
+        let corners = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+        (0..=4).map(move |i| point(cell, corners[k].lerp(corners[(k + 1) % 4], i as f32 / 4.0)))
+    };
+    let grid = preview.grid();
 
-    if let Some(mut asset) = gizmos.get_mut(&lines.handle) {
-        asset.clear();
-        let grid = preview.grid();
+    let mut sheet = |entity: Entity, width: f32, paint: &dyn Fn(&mut GizmoAsset)| {
+        if let Ok(mut gizmo) = lines.get_mut(entity)
+            && let Some(mut asset) = gizmos.get_mut(&gizmo.handle)
+        {
+            asset.clear();
+            paint(&mut asset);
+            if gizmo.line_config.width != width {
+                gizmo.line_config.width = width;
+            }
+        }
+    };
+    sheet(overlay.grid, 1.5, &|asset| {
         let shown = if builder.active { grid.cells.len() } else { 0 };
         for (c, cell) in grid.cells.iter().enumerate().take(shown) {
             for k in 0..4 {
@@ -281,45 +440,86 @@ fn draw(
                 if cell[k] > cell[(k + 1) % 4] && grid.neighbors[c][k].is_some() {
                     continue;
                 }
-                let at = |t: f32| match k {
-                    0 => point(c as u32, t, 0.0),
-                    1 => point(c as u32, 1.0, t),
-                    2 => point(c as u32, 1.0 - t, 1.0),
-                    _ => point(c as u32, 0.0, 1.0 - t),
-                };
-                asset.linestrip(
-                    (0..=4).map(|i| at(i as f32 / 4.0)),
-                    Color::srgba(1.0, 0.97, 0.8, 0.35),
-                );
+                asset.linestrip(edge((c as u32, k)), Color::srgba(1.0, 0.97, 0.8, 0.35));
             }
         }
-    }
+    });
+    // ponytail: o contorno aparece mesmo fora da construção porque ainda não há casa; some na core-06.
+    let [normal, front, invalid] =
+        [knobs.color, knobs.facade_color, knobs.invalid_color].map(Color::srgb_from_array);
+    let bad = |lot: u32| problem.is_some() && edited == Some(lot);
+    let facades: Vec<_> = preview
+        .lots()
+        .iter()
+        .map(|(&id, lot)| (id, lot, preview.facade(&lot.cells)))
+        .collect();
+    sheet(overlay.lots, knobs.line_width, &|asset| {
+        for (id, lot, facade) in &facades {
+            let color = if bad(*id) { invalid } else { normal };
+            for e in grid.outline(&lot.cells).into_iter().flatten() {
+                if bad(*id) || facade.as_ref().is_none_or(|f| !f.edges.contains(&e)) {
+                    asset.linestrip(edge(e), color);
+                }
+            }
+        }
+    });
+    sheet(overlay.facades, knobs.facade_width, &|asset| {
+        for (id, _, facade) in &facades {
+            let Some(facade) = facade.as_ref().filter(|_| !bad(*id)) else {
+                continue;
+            };
+            for &e in &facade.edges {
+                asset.linestrip(edge(e), front);
+            }
+            // Uma seta no meio do lado mostra para onde a casa vai olhar.
+            let middles: Vec<Vec3> = facade
+                .edges
+                .iter()
+                .filter_map(|&e| edge(e).nth(2))
+                .collect();
+            let center = middles.iter().sum::<Vec3>() / middles.len() as f32;
+            let start = middles
+                .into_iter()
+                .min_by(|a, b| a.distance(center).total_cmp(&b.distance(center)));
+            if let Some(start) = start {
+                let end = start.xz() + facade.direction * ARROW;
+                let end = Vec3::new(end.x, start.y.max(preview.surface(end) + LIFT), end.y);
+                asset.arrow(start, end, front).with_tip_length(ARROW * 0.4);
+            }
+        }
+    });
 
-    let shown = if cells.is_empty() {
-        hover.as_slice()
-    } else {
-        &cells
-    };
     let last = (PATCH - 1) as f32;
-    let patches: Vec<Vec<Vec3>> = shown
+    let patches: Vec<Vec<Vec3>> = marked
         .iter()
         .map(|&c| {
             (0..PATCH * PATCH)
-                .map(|i| point(c, (i % PATCH) as f32 / last, (i / PATCH) as f32 / last))
+                .map(|i| point(c, Vec2::new((i % PATCH) as f32, (i / PATCH) as f32) / last))
                 .collect()
         })
         .collect();
-    let (mesh, material) = *fill;
-    let _ = meshes.insert(&mesh.0, fill_mesh(&patches));
-    let color = match (builder.erase, cells.is_empty()) {
-        (false, true) => Color::srgba(1.0, 0.95, 0.75, 0.25),
-        (false, false) => Color::srgba(1.0, 0.75, 0.35, 0.5),
-        (true, _) => Color::srgba(0.9, 0.25, 0.15, 0.5),
+    let (fill, mesh, material) = &overlay.fill;
+    if let Ok(mut visibility) = shown.get_mut(*fill) {
+        *visibility = if patches.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+    }
+    if !patches.is_empty() {
+        let _ = meshes.insert(mesh, fill_mesh(&patches));
+    }
+    let color = match (builder.tool, builder.erase) {
+        (_, true) => Color::srgba(0.9, 0.25, 0.15, 0.5),
+        _ if problem.is_some() => invalid.with_alpha(0.65),
+        _ if builder.stroke.is_none() => Color::srgba(1.0, 0.95, 0.75, 0.25),
+        (Tool::Street, _) => Color::srgba(1.0, 0.75, 0.35, 0.5),
+        (Tool::Lot, _) => normal.with_alpha(0.4),
     };
     if materials
-        .get(&material.0)
+        .get(material)
         .is_some_and(|m| m.base_color != color)
-        && let Some(mut material) = materials.get_mut(&material.0)
+        && let Some(mut material) = materials.get_mut(material)
     {
         material.base_color = color;
     }
@@ -369,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn knobs_rebuild_the_map_and_keep_streets_when_the_grid_is_the_same() {
+    fn knobs_rebuild_the_map_and_keep_what_was_built_when_the_grid_is_the_same() {
         let mut app = app();
         app.update();
         let cells = vec![
@@ -378,12 +578,18 @@ mod tests {
         ];
         let mut map = app.world_mut().resource_mut::<Map>();
         map.apply(Action::Draw(cells.clone()));
+        let lot = map.painted(&[500, 501]).unwrap().1;
+        map.apply(Action::Build {
+            lot: 0,
+            cells: lot.clone(),
+        });
         let print = |app: &App| app.world().resource::<VoxelWorld>().fingerprint();
         let old = print(&app);
 
         app.world_mut().resource_mut::<MapKnobs>().hill_height = 2.0;
         app.update();
         assert!(app.world().resource::<Map>().is_street(cells[0]));
+        assert_eq!(app.world().resource::<Map>().lots()[&0].cells, lot);
         assert_ne!(print(&app), old);
 
         app.world_mut().resource_mut::<MapKnobs>().seed = 9;
@@ -391,5 +597,53 @@ mod tests {
         app.update();
         assert!(app.world().resource::<Map>().actions().is_empty());
         assert_eq!(app.world().resource::<VoxelWorld>().chunk_size(), 64);
+    }
+    #[test]
+    fn plan_and_highlight_agree_with_the_lot_rules() {
+        let mut map = Map::new(MapKnobs::default());
+        let knobs = LotKnobs {
+            max_rise: 10.0,
+            ..default()
+        };
+        let row = |map: &Map, x: f32| {
+            let mut stroke = Stroke::brush();
+            stroke.extend(map.grid(), Vec2::ZERO);
+            stroke.extend(map.grid(), Vec2::X * x);
+            stroke
+        };
+        let mut builder = Builder {
+            active: true,
+            tool: Tool::Lot,
+            stroke: Some(row(&map, 0.0)),
+            ..default()
+        };
+        let (_, problem) = builder.plan(&map, &knobs).unwrap();
+        assert!(matches!(problem, Some(Problem::Small { .. })));
+
+        builder.stroke = Some(row(&map, 20.0));
+        let (action, problem) = builder.plan(&map, &knobs).unwrap();
+        assert_eq!(problem, None);
+        assert_eq!(builder.marked(&map, Some(&action)), action.cells());
+        map.apply(action.clone());
+
+        // Sem traçado, o Lote sob o cursor aparece inteiro.
+        let hover = Builder {
+            hover: Some(action.cells()[0]),
+            stroke: None,
+            ..builder.clone()
+        };
+        assert_eq!(hover.marked(&map, None), action.cells());
+
+        // Ao retirar, o destaque são as Células que saem; tirar todas remove o Lote.
+        builder.erase = true;
+        let (all, problem) = builder.plan(&map, &knobs).unwrap();
+        assert!(all.cells().is_empty() && problem.is_none());
+        assert_eq!(builder.marked(&map, Some(&all)), action.cells());
+
+        // Uma Rua que cruza o Lote não o destaca.
+        builder.tool = Tool::Street;
+        builder.erase = false;
+        let street = builder.plan(&map, &knobs).unwrap().0;
+        assert!(builder.marked(&map, Some(&street)).is_empty());
     }
 }

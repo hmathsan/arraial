@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use arraial_map::{Action, Map, MapKnobs, Stroke};
+use arraial_map::{Action, LotKnobs, Map, MapKnobs, Stroke};
 use arraial_voxel::{
     GiKnobs, GiStats, GiSwitch, LodFocus, VoxelKnobs, VoxelPlugin, VoxelStats, setup_test_scene,
 };
@@ -32,12 +32,13 @@ pub fn voxels(app: &mut App) {
     app.add_systems(Startup, setup_test_scene);
 }
 
-/// Mapa da core-04, sem nada construído.
+/// Mapa da core-04 e da core-05, sem nada construído.
 pub fn map(app: &mut App) {
     voxel_base(app);
-    app.add_plugins(
+    app.add_plugins((
         KnobsPlugin::<MapKnobs>::new("assets/config/map.ron").validated(MapKnobs::validate),
-    )
+        KnobsPlugin::<LotKnobs>::new("assets/config/lot.ron").validated(LotKnobs::validate),
+    ))
     .add_plugins(crate::builder::map_plugin);
     let map = Map::new(app.world().resource::<MapKnobs>().clone());
     app.insert_resource(map);
@@ -73,6 +74,34 @@ pub fn streets(app: &mut App) {
             stroke.extend(map.grid(), Vec2::new(x, z));
         }
         map.apply(Action::Draw(stroke.cells));
+    }
+}
+
+/// As Ruas com alguns Lotes pintados: em esquina, em diagonal, em anel, em L e longe das Ruas.
+pub fn lots(app: &mut App) {
+    streets(app);
+    let mut map = app.world_mut().resource_mut::<Map>();
+    for points in [
+        &[(-24.0, -10.0), (-16.0, -4.0)][..],
+        &[(0.0, -4.0), (12.0, 2.0), (12.0, -3.0), (2.0, -9.0)],
+        &[
+            (-16.0, 14.0),
+            (-6.0, 14.0),
+            (-6.0, 24.0),
+            (-16.0, 24.0),
+            (-16.0, 14.0),
+        ],
+        &[(24.0, 14.0), (32.0, 14.0), (32.0, 24.0)],
+        &[(46.0, 40.0), (54.0, 40.0)],
+        &[(26.0, 1.0), (34.0, -6.0)],
+    ] {
+        let mut stroke = Stroke::brush();
+        for &(x, z) in points {
+            stroke.extend(map.grid(), Vec2::new(x, z));
+        }
+        if let Some((lot, cells)) = map.painted(&stroke.cells) {
+            map.apply(Action::Build { lot, cells });
+        }
     }
 }
 

@@ -24,6 +24,43 @@ fn random_stroke(map: &Map, rng: &mut Rng) -> Vec<u32> {
     stroke(map, &points)
 }
 
+/// Até `size` Células livres ligadas por arestas, em ordem crescente.
+fn random_lot(map: &Map, rng: &mut Rng, size: usize) -> Vec<u32> {
+    let grid = map.grid();
+    let free = |c: u32| !map.is_street(c) && map.lot_at(c).is_none();
+    let mut pick = |n: usize| (rng.unit() * n as f32) as usize;
+    let start = loop {
+        let c = pick(grid.cells.len()) as u32;
+        if free(c) {
+            break c;
+        }
+    };
+    let mut cells = vec![start];
+    while cells.len() < size {
+        let around: Vec<u32> = cells
+            .iter()
+            .flat_map(|&c| grid.neighbors[c as usize])
+            .flatten()
+            .filter(|&c| free(c) && !cells.contains(&c))
+            .collect();
+        if around.is_empty() {
+            break;
+        }
+        cells.push(around[pick(around.len())]);
+    }
+    cells.sort_unstable();
+    cells
+}
+
+/// Pinta uma linha de Células, como o player.
+fn brush(map: &Map, points: &[Vec2]) -> Vec<u32> {
+    let mut stroke = Stroke::brush();
+    for &p in points {
+        stroke.extend(map.grid(), p);
+    }
+    stroke.cells
+}
+
 fn assert_valid(grid: &Grid, context: &str) {
     for c in 0..grid.cells.len() as u32 {
         assert!(
@@ -113,15 +150,21 @@ fn celula_construida_nao_se_move_ao_tracar_ao_lado() {
         map.apply(Action::Draw(first.clone()));
         // Construções encostadas na próxima Rua.
         let second = stroke(&map, &[Vec2::new(-40.0, -40.0), Vec2::new(-10.0, 40.0)]);
-        let built: Vec<u32> = second
+        let mut built: Vec<u32> = second
             .iter()
             .flat_map(|&c| map.grid().neighbors[c as usize])
             .flatten()
             .filter(|c| !second.contains(c) && !map.is_street(*c))
             .step_by(3)
             .collect();
-        for &c in &built {
-            map.set_occupied(c, true);
+        built.sort_unstable();
+        built.dedup();
+        for (lot, &c) in (0..).zip(&built) {
+            map.apply(Action::Build {
+                lot,
+                cells: vec![c],
+            });
+            assert_eq!(map.lot_at(c), Some(lot));
         }
         let old = map.grid().clone();
         map.apply(Action::Draw(second));
@@ -146,7 +189,19 @@ fn mesma_seed_e_mesmas_acoes_geram_o_mesmo_mapa() {
         } else {
             Action::Draw(random_stroke(&original, &mut rng))
         });
+        // Lotes entre as Ruas: a ordem muda como a Malha relaxa depois.
+        for _ in 0..3 {
+            let cells = random_lot(&original, &mut rng, 8);
+            let lot = original.lots().len() as u32;
+            original.apply(Action::Build { lot, cells });
+        }
     }
+    assert!(original.lots().len() > 10);
+    let first = original.lots()[&0].cells[..1].to_vec();
+    original.apply(Action::Build {
+        lot: 0,
+        cells: first,
+    });
     let again = Map::replay(original.knobs().clone(), original.actions());
     assert_eq!(original, again);
 
@@ -160,7 +215,8 @@ fn mesma_seed_e_mesmas_acoes_geram_o_mesmo_mapa() {
     assert_ne!(hash(&whole), hash(&step_by_step));
     for action in original.actions() {
         let areas = growing.apply(action.clone());
-        assert!(!areas.is_empty());
+        // Um Lote ainda não muda nenhum voxel.
+        assert_eq!(areas.is_empty(), matches!(action, Action::Build { .. }));
         growing.voxelize(&mut step_by_step, &areas);
     }
     assert_eq!(hash(&whole), hash(&step_by_step));
@@ -307,7 +363,7 @@ fn tracado_liga_vizinhas_para_na_borda_e_desfaz_ao_voltar() {
         assert!(stroke(&map, &[Vec2::splat(100.0)]).is_empty());
 
         // Ao apagar, vale tudo por onde o cursor passou.
-        let mut erase = Stroke::erasing();
+        let mut erase = Stroke::brush();
         for p in [a, b, a] {
             erase.extend(grid, p);
         }
@@ -405,4 +461,339 @@ fn relatorio() {
     let start = Instant::now();
     map.voxelize(&mut world, &areas);
     println!("voxels da rua: {:?}", start.elapsed());
+
+    let mut rng = Rng::new(1, 61);
+    for size in [3, 6, 12, 24, 40] {
+        let mut rises: Vec<f32> = (0..500)
+            .map(|_| {
+                let cells = random_lot(&map, &mut rng, size);
+                let strict = LotKnobs {
+                    max_rise: 0.0,
+                    min_cells: 1,
+                    ..default()
+                };
+                match map.lot_problem(&strict, &cells) {
+                    Some(Problem::Steep { rise, .. }) => rise,
+                    _ => 0.0,
+                }
+            })
+            .collect();
+        rises.sort_by(f32::total_cmp);
+        let ok = rises.partition_point(|&r| r <= LotKnobs::default().max_rise);
+        println!(
+            "desnível com {size} Células: mediana {:.2} m, 90% {:.2} m, aceitos {}%",
+            rises[250],
+            rises[450],
+            ok / 5
+        );
+    }
+}
+
+#[test]
+fn lote_so_aceita_celulas_livres_e_vizinhas_por_aresta() {
+    for seed in 0..30 {
+        let mut map = map(seed);
+        let street = stroke(&map, &[Vec2::new(-60.0, 2.0), Vec2::new(60.0, -2.0)]);
+        map.apply(Action::Draw(street.clone()));
+        let mut rng = Rng::new(seed, 31);
+        let first = random_lot(&map, &mut rng, 6);
+        let build = |lot, cells: &[u32]| Action::Build {
+            lot,
+            cells: cells.to_vec(),
+        };
+        map.apply(build(0, &first));
+        assert_eq!(map.lots()[&0].cells, first);
+        assert!(first.iter().all(|&c| map.lot_at(c) == Some(0)));
+
+        // Rua, outro Lote, Células separadas, só pela quina, ou fora da Malha: nada muda.
+        let v = map.grid().cells[first[0] as usize][0];
+        let corner = map.grid().around(v).to_vec();
+        let diagonal = corner
+            .iter()
+            .flat_map(|&a| corner.iter().map(move |&b| [a, b]))
+            .find(|&[a, b]| a != b && map.grid().shared_edge(a, b).is_none());
+        let other = random_lot(&map, &mut rng, 3);
+        let old = map.clone();
+        let mut bad = vec![
+            vec![street[0]],
+            vec![first[0]],
+            vec![first[0], other[0]],
+            vec![u32::MAX],
+        ];
+        bad.extend(diagonal.map(Vec::from));
+        for cells in bad {
+            map.apply(build(1, &cells));
+            assert_eq!(map, old, "seed {seed}: {cells:?}");
+        }
+        // Uma Rua também não entra no Lote.
+        map.apply(Action::Draw(first.clone()));
+        assert_eq!(map, old);
+
+        // Reduzir e aumentar mantém o Lote; esvaziar o remove e libera as Células.
+        map.apply(build(1, &other));
+        map.apply(build(0, &first[..1]));
+        assert_eq!(map.lots()[&0].cells, first[..1]);
+        assert_eq!(map.lot_at(first[1]), None);
+        map.apply(build(0, &first));
+        assert_eq!(map.lots().keys().copied().collect::<Vec<_>>(), [0, 1]);
+        map.apply(build(0, &[]));
+        assert!(first.iter().all(|&c| map.lot_at(c).is_none()));
+        assert_eq!(map.lots().len(), 1);
+        // Remover o que não existe não vira uma ação.
+        let actions = map.actions().len();
+        map.apply(build(7, &[]));
+        assert_eq!(map.actions().len(), actions);
+    }
+}
+
+#[test]
+fn pintar_pula_o_ocupado_aumenta_o_lote_do_comeco_e_retirar_so_mexe_em_um() {
+    for seed in 0..30 {
+        let mut map = map(seed);
+        let street = stroke(&map, &[Vec2::new(-60.0, 0.0), Vec2::new(60.0, 0.0)]);
+        map.apply(Action::Draw(street));
+        // Atravessa a Rua: só o lado do começo entra.
+        let (lot, cells) = map
+            .painted(&brush(&map, &[Vec2::new(0.0, 25.0), Vec2::new(0.0, -25.0)]))
+            .unwrap();
+        assert!(cells.len() >= 3);
+        assert!(cells.iter().all(|&c| map.grid().center(c).y > 0.0));
+        assert_eq!(map.grid().connected(cells[0], &cells), cells);
+        map.apply(Action::Build { lot, cells });
+
+        // Começar em chão livre e entrar no Lote cria outro, sem tomar nada dele.
+        let across = brush(&map, &[Vec2::new(-20.0, 15.0), Vec2::new(20.0, 15.0)]);
+        let (second, left) = map.painted(&across).unwrap();
+        assert_ne!(second, lot);
+        assert!(left.iter().all(|&c| map.lot_at(c).is_none()));
+        assert!(left.iter().all(|&c| map.grid().center(c).x < 5.0));
+        map.apply(Action::Build {
+            lot: second,
+            cells: left,
+        });
+        // Começar dentro dele o aumenta.
+        let inside = map.lots()[&lot]
+            .cells
+            .iter()
+            .copied()
+            .min_by(|&a, &b| {
+                let far = |c| map.grid().center(c).distance(Vec2::new(0.0, 15.0));
+                far(a).total_cmp(&far(b))
+            })
+            .unwrap();
+        let out = brush(&map, &[map.grid().center(inside), Vec2::new(20.0, 15.0)]);
+        let (same, more) = map.painted(&out).unwrap();
+        assert_eq!(same, lot);
+        assert!(more.len() > map.lots()[&lot].cells.len());
+
+        // Retirar passando pelos dois só mexe no primeiro.
+        let (hit, rest) = map.trimmed(&across).unwrap();
+        assert_eq!(hit, second);
+        assert!(rest.len() < map.lots()[&second].cells.len());
+        assert_eq!(map.trimmed(&[]), None);
+    }
+}
+
+/// Confere que o contorno é formado por polígonos fechados e simples que cercam só `cells`, e
+/// devolve quantos buracos ele tem.
+fn assert_outline(grid: &Grid, cells: &[u32], context: &str) -> usize {
+    let (mut area, mut outer, mut holes) = (0.0, 0, 0);
+    for edges in grid.outline(cells) {
+        let corner = |(c, k): (u32, usize)| grid.cells[c as usize][k % 4];
+        let n = edges.len();
+        for i in 0..n {
+            let ((c, k), next) = (edges[i], edges[(i + 1) % n]);
+            assert_eq!(corner((c, k + 1)), corner(next), "{context}: aberto");
+        }
+        let mut ids: Vec<u32> = edges.iter().map(|&e| corner(e)).collect();
+        let points: Vec<Vec2> = ids.iter().map(|&v| grid.vertices[v as usize]).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "{context}: canto repetido");
+        for i in 0..n {
+            for j in i + 2..n {
+                if (j + 1) % n == i {
+                    continue;
+                }
+                let (a, b) = (points[i], points[i + 1]);
+                let (c, d) = (points[j], points[(j + 1) % n]);
+                let apart = |a: Vec2, b: Vec2, c: Vec2, d: Vec2| {
+                    // Na borda do mapa há arestas distantes na mesma reta.
+                    (b - a).perp_dot(c - a) * (b - a).perp_dot(d - a) > 0.0
+                        || a.max(b).cmplt(c.min(d)).any()
+                };
+                assert!(
+                    apart(a, b, c, d) || apart(c, d, a, b),
+                    "{context}: contorno cruzado"
+                );
+            }
+        }
+        let signed = (0..n)
+            .map(|i| points[i].perp_dot(points[(i + 1) % n]))
+            .sum::<f32>()
+            / 2.0;
+        area += signed;
+        *(if signed > 0.0 { &mut outer } else { &mut holes }) += 1;
+    }
+    assert_eq!(outer, 1, "{context}");
+    let expected: f32 = cells.iter().map(|&c| grid.area(c)).sum();
+    assert!(
+        (area - expected).abs() < 0.05,
+        "{context}: {area} {expected}"
+    );
+    holes
+}
+
+#[test]
+fn contorno_e_fechado_e_simples_inclusive_com_buraco() {
+    let (mut holes, mut pinches) = (0, 0);
+    for seed in SEEDS {
+        let mut map = map(seed);
+        let mut rng = Rng::new(seed, 41);
+        for _ in 0..2 {
+            let cells = random_stroke(&map, &mut rng);
+            map.apply(Action::Draw(cells));
+        }
+        for size in [1, 2, 5, 12, 40, 150] {
+            let cells = random_lot(&map, &mut rng, size);
+            holes += assert_outline(map.grid(), &cells, &format!("seed {seed}, {size} Células"));
+        }
+        // Um anel em volta de uma Célula; sem uma das quinas, duas Células dele só se tocam no
+        // canto do buraco.
+        let grid = map.grid();
+        let middle = grid.cell_at(Vec2::ZERO).unwrap();
+        let corners = grid.cells[middle as usize];
+        let ring = |skip: Option<u32>| {
+            let mut cells: Vec<u32> = corners
+                .iter()
+                .flat_map(|&v| grid.around(v))
+                .copied()
+                .collect();
+            cells.retain(|&c| c != middle && Some(c) != skip);
+            cells.sort_unstable();
+            cells.dedup();
+            cells
+        };
+        assert_eq!(assert_outline(grid, &ring(None), "anel"), 1);
+        for v in corners {
+            let mut opposite = grid
+                .around(v)
+                .iter()
+                .copied()
+                .filter(|&c| c != middle && grid.shared_edge(c, middle).is_none());
+            if let (Some(c), None) = (opposite.next(), opposite.next()) {
+                assert_eq!(assert_outline(grid, &ring(Some(c)), "anel com quina"), 1);
+                pinches += 1;
+            }
+        }
+    }
+    assert!(holes > 50 && pinches > 100, "{holes} {pinches}");
+}
+
+#[test]
+fn fachada_olha_para_a_rua_de_maior_contato() {
+    // Uma Rua reta em qualquer ângulo: a Fachada olha para ela e pega quase todo o contato.
+    let (mut worst, mut least, mut sum) = (1.0f32, 1.0f32, 0.0);
+    for seed in SEEDS {
+        let mut map = map(seed);
+        let along = Vec2::from_angle(seed as f32 * 0.37);
+        let away = along.perp();
+        let cells = stroke(&map, &[along * -40.0, along * 40.0]);
+        let lonely = brush(&map, &[away * 30.0, away * 30.0 + along * 10.0]);
+        assert_eq!(map.facade(&map.painted(&lonely).unwrap().1), None);
+        map.apply(Action::Draw(cells.clone()));
+        let beside: Vec<u32> = cells
+            .iter()
+            .filter(|&&c| map.grid().center(c).dot(along).abs() < 10.0)
+            .flat_map(|&c| map.grid().neighbors[c as usize])
+            .flatten()
+            .filter(|&c| !map.is_street(c) && map.grid().center(c).dot(away) > 0.0)
+            .collect();
+        let facade = map.facade(&beside).unwrap();
+        worst = worst.min(facade.direction.dot(-away));
+        let touching = beside
+            .iter()
+            .flat_map(|&c| map.grid().neighbors[c as usize])
+            .flatten()
+            .filter(|&c| map.is_street(c))
+            .count();
+        let part = facade.edges.len() as f32 / touching as f32;
+        least = least.min(part);
+        sum += part;
+    }
+    let mean = sum / SEEDS.len() as f32;
+    println!("fachada: pior direção {worst}, contato mínimo {least}, médio {mean}");
+    assert!(worst > 0.8 && least > 0.6 && mean > 0.9);
+
+    // Uma esquina: vale a Rua com mais metros, qualquer que seja.
+    for seed in SEEDS {
+        let mut map = map(seed);
+        for end in [Vec2::X * 60.0, Vec2::Y * 60.0] {
+            let cells = stroke(&map, &[-end, end]);
+            map.apply(Action::Draw(cells));
+        }
+        for (path, facing) in [
+            ([(24.0, 3.5), (24.0, 6.0), (5.0, 6.0)], Vec2::NEG_Y),
+            ([(3.5, 24.0), (6.0, 24.0), (6.0, 5.0)], Vec2::NEG_X),
+        ] {
+            let path = [&[(4.0, 4.0)][..], &path].concat();
+            let path: Vec<Vec2> = path.into_iter().map(Vec2::from).collect();
+            let cells = map.painted(&brush(&map, &path)).unwrap().1;
+            let facade = map.facade(&cells).unwrap();
+            assert!(
+                facade.direction.dot(facing) > 0.8,
+                "seed {seed}: {} em vez de {facing}",
+                facade.direction
+            );
+        }
+    }
+}
+
+#[test]
+fn lote_fora_dos_limites_diz_o_motivo() {
+    let map = Map::new(MapKnobs {
+        hill_height: MAX_HILL,
+        hill_size: 20.0,
+        ..default()
+    });
+    let mut rng = Rng::new(1, 51);
+    let knobs = LotKnobs {
+        max_rise: 10.0,
+        ..default()
+    };
+    let small = random_lot(&map, &mut rng, 1);
+    let good = random_lot(&map, &mut rng, 6);
+    let large = random_lot(&map, &mut rng, 41);
+    assert_eq!(map.lot_problem(&knobs, &[]), None);
+    assert_eq!(map.lot_problem(&knobs, &good), None);
+    let problem = |cells: &[u32]| map.lot_problem(&knobs, cells).unwrap();
+    assert_eq!(problem(&small), Problem::Small { cells: 1, min: 2 });
+    assert_eq!(problem(&large), Problem::Large { cells: 41, max: 40 });
+    let apart = [0, map.grid().cells.len() as u32 - 1];
+    assert_eq!(problem(&apart), Problem::Split);
+    let strict = LotKnobs {
+        max_rise: 0.1,
+        ..default()
+    };
+    let steep = map.lot_problem(&strict, &good).unwrap();
+    assert!(matches!(steep, Problem::Steep { rise, .. } if rise > 0.1));
+    // A fonte do jogo só tem ASCII.
+    for problem in [steep, problem(&small), problem(&large), problem(&apart)] {
+        assert!(problem.to_string().is_ascii());
+    }
+
+    let text = include_str!("../../../assets/config/lot.ron");
+    assert_eq!(
+        ron::from_str::<LotKnobs>(text).unwrap(),
+        LotKnobs::default()
+    );
+    LotKnobs::default().validate().unwrap();
+    for bad in [
+        "(min_cells: 0)",
+        "(max_cells: 1)",
+        "(color: (2.0, 0.0, 0.0))",
+    ] {
+        let knobs: LotKnobs = ron::from_str(bad).unwrap();
+        assert!(knobs.validate().is_err(), "{bad}");
+    }
 }

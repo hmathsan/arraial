@@ -1,0 +1,12 @@
+// Knobs da core-05 (Lotes). Recarregado com o jogo aberto.
+// Os limites só valem ao confirmar: mudar um deles não apaga nenhum Lote pronto.
+(
+    min_cells: 2,
+    max_cells: 40,
+    max_rise: 3.0,         // desnível máximo dentro do Lote, em metros
+    line_width: 4.0,       // espessura do contorno, em pixels
+    facade_width: 9.0,     // espessura do lado da Fachada, em pixels
+    color: (1.0, 0.95, 0.75),
+    facade_color: (0.2, 0.75, 1.0),
+    invalid_color: (1.0, 0.2, 0.12),
+)
