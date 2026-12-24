@@ -21,7 +21,7 @@ mod tests;
 
 pub use gi::{GiKnobs, GiLevel, GiStats, GiSwitch};
 pub use mesher::{DIRS, MATERIAL_SLOTS, Quad, VOXEL, Volume, build_mesh, mesh_bytes, mesh_volume};
-pub use scene::{House, TestScene};
+pub use scene::{GROUND_BOTTOM, House, MAP, TestScene};
 
 /// Aparência de um material. Cores em sRGB, `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,6 +138,11 @@ impl VoxelKnobs {
         }
     }
 
+    /// `chunk_size` já corrigido, como o mundo o usa.
+    pub fn applied_chunk_size(&self) -> u32 {
+        self.sanitized().chunk_size
+    }
+
     /// Nível (0 = 10 cm, 1 = 20 cm, 2 = 40 cm) a `distance` metros, dado o nível atual.
     fn level(&self, current: Option<u8>, distance: f32) -> u8 {
         let Some(mut level) = current else {
@@ -195,6 +200,37 @@ impl VoxelWorld {
 
     pub fn chunk_size(&self) -> i32 {
         self.chunk_size
+    }
+
+    /// Resumo de todos os voxels: igual para conteúdos iguais.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let mut coords: Vec<_> = self.chunks.keys().map(|c| c.to_array()).collect();
+        coords.sort_unstable();
+        let mut hasher = bevy::platform::hash::FixedHasher.build_hasher();
+        for c in coords {
+            let voxels = &self.chunks[&IVec3::from_array(c)].voxels;
+            if voxels.iter().any(|&v| v != 0) {
+                (c, voxels).hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// Esvazia o mundo e apaga as malhas dele, para refazer tudo com outro tamanho de pedaço.
+    pub fn reset(&mut self, commands: &mut Commands, chunk_size: u32) {
+        for entity in self.chunks.values().filter_map(|c| c.entity) {
+            commands.entity(entity).despawn();
+        }
+        *self = Self::new(chunk_size);
+    }
+
+    /// Verdadeiro se o pedaço já tem exatamente estes voxels.
+    pub fn matches(&self, coord: IVec3, voxels: &[u8]) -> bool {
+        match self.chunks.get(&coord) {
+            Some(chunk) => chunk.voxels == voxels,
+            None => voxels.iter().all(|&v| v == 0),
+        }
     }
 
     /// Substitui o conteúdo de um pedaço. Entram na fila ele, se mudou, e os vizinhos cuja face
@@ -392,12 +428,7 @@ fn update_lod(
     if let Some(scene) = scene
         && world.chunk_size != applied.chunk_size as i32
     {
-        for chunk in world.chunks.values() {
-            if let Some(entity) = chunk.entity {
-                commands.entity(entity).despawn();
-            }
-        }
-        *world = VoxelWorld::new(applied.chunk_size);
+        world.reset(&mut commands, applied.chunk_size);
         scene.generate(&mut world);
     }
     let size = world.chunk_size as f32 * VOXEL;

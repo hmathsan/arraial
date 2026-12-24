@@ -65,6 +65,7 @@ fn path(progress: f32) -> Pose {
     let pitch = 35_f32.to_radians();
     let pose = |focus, yaw, distance| Pose {
         focus,
+        height: 0.0,
         yaw,
         pitch,
         distance,
@@ -259,7 +260,11 @@ fn drive(run: Res<Run>, mut state: ResMut<CameraState>) {
     let progress = run
         .collecting
         .map_or(0.0, |since| since.elapsed().as_secs_f32() / COLLECT_SECS);
-    state.current = path(progress);
+    // A altura do chão é da cena, não do trajeto.
+    state.current = Pose {
+        height: state.current.height,
+        ..path(progress)
+    };
     state.target = state.current;
 }
 

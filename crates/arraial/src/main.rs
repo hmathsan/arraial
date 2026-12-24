@@ -3,6 +3,7 @@
 //! `arraial [--scene <cena>]` abre o jogo;
 //! `arraial --measure <cena> [--without shadows|dof|aa|gi|ao]...` mede e grava um relatório.
 
+mod builder;
 mod camera;
 mod knobs;
 mod measure;
@@ -22,6 +23,14 @@ const SCENES: &[Scene] = &[
         name: "voxels",
         setup: scene::voxels,
     },
+    Scene {
+        name: "map",
+        setup: scene::map,
+    },
+    Scene {
+        name: "streets",
+        setup: scene::streets,
+    },
 ];
 
 struct Args {
@@ -31,7 +40,7 @@ struct Args {
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
-    let mut name = "empty".to_owned();
+    let mut name = "map".to_owned();
     let mut measure = false;
     let mut effects = camera::Effects::default();
     while let Some(flag) = args.next() {
@@ -105,7 +114,7 @@ fn main() -> AppExit {
             scene: args.scene.name,
         });
     } else {
-        app.add_plugins(camera::input_plugin)
+        app.add_plugins((camera::input_plugin, builder::input_plugin))
             .add_systems(Update, scene::light_keys);
     }
     app.run()

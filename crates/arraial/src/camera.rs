@@ -78,10 +78,11 @@ pub fn validate(k: &CameraKnobs) -> Result<(), String> {
     check("aperture", k.aperture, 0.0, 0.2)
 }
 
-/// Estado da câmera: para onde olha e de onde. `focus` é (x, z) no chão.
+/// Estado da câmera: para onde olha e de onde. `focus` é (x, z) no chão, que fica em `height`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub focus: Vec2,
+    pub height: f32,
     /// Radianos.
     pub yaw: f32,
     /// Radianos acima do horizonte.
@@ -93,6 +94,7 @@ impl Default for Pose {
     fn default() -> Self {
         Self {
             focus: Vec2::ZERO,
+            height: 0.0,
             yaw: 0.6,
             pitch: 40_f32.to_radians(),
             distance: 45.0,
@@ -106,6 +108,7 @@ impl Pose {
             focus: self
                 .focus
                 .clamp(Vec2::splat(-MAP_HALF), Vec2::splat(MAP_HALF)),
+            height: self.height,
             yaw: self.yaw,
             pitch: self
                 .pitch
@@ -123,6 +126,7 @@ impl Pose {
         };
         Self {
             focus: self.focus.lerp(target.focus, t),
+            height: self.height.lerp(target.height, t),
             yaw: self.yaw.lerp(target.yaw, t),
             pitch: self.pitch.lerp(target.pitch, t),
             distance: self.distance.lerp(target.distance, t),
@@ -130,7 +134,7 @@ impl Pose {
     }
 
     pub fn transform(self) -> Transform {
-        let focus = Vec3::new(self.focus.x, 0.0, self.focus.y);
+        let focus = Vec3::new(self.focus.x, self.height, self.focus.y);
         let rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, -self.pitch.min(FRAC_PI_2), 0.0);
         Transform {
             translation: focus + rotation * Vec3::Z * self.distance,
@@ -305,7 +309,7 @@ fn control(
     state.target = target.clamped(&k);
 }
 
-fn apply(
+pub fn apply(
     mut commands: Commands,
     mut state: ResMut<CameraState>,
     k: Res<CameraKnobs>,
@@ -341,6 +345,7 @@ mod tests {
     fn wild() -> Pose {
         Pose {
             focus: Vec2::new(1e4, -1e4),
+            height: 0.0,
             yaw: 50.0,
             pitch: -3.0,
             distance: -10.0,

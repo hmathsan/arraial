@@ -8,9 +8,9 @@ use crate::VoxelWorld;
 use crate::mesher::VOXEL;
 
 /// Metade do lado do mapa, em voxels (128 m).
-pub(crate) const MAP: i32 = 640;
+pub const MAP: i32 = 640;
 /// O chão ocupa `[GROUND_BOTTOM, 0)` em voxels.
-pub(crate) const GROUND_BOTTOM: i32 = -3;
+pub const GROUND_BOTTOM: i32 = -3;
 /// Teto da cena, em voxels.
 const TOP: i32 = 96;
 

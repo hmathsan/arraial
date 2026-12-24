@@ -276,6 +276,17 @@ dependencies = [
 name = "arraial"
 version = "0.1.0"
 dependencies = [
+ "arraial_map",
+ "arraial_voxel",
+ "bevy",
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "arraial_map"
+version = "0.1.0"
+dependencies = [
  "arraial_voxel",
  "bevy",
  "ron",

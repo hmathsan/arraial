@@ -1,0 +1,13 @@
+// Knobs da core-04 (relevo, Malha e Ruas). Recarregado com o jogo aberto.
+// Mudar `seed`, `cell_size` ou `irregularity` cria outra Malha e apaga as Ruas; o resto as refaz.
+(
+    seed: 1,
+    cell_size: 4.0,        // lado médio da Célula, em metros (2.5 a 10)
+    irregularity: 1.0,     // 0 a 1: quanto a Malha foge de um padrão regular
+    hill_height: 5.0,      // altura das colinas, em metros (até 6)
+    hill_size: 45.0,       // distância típica entre colinas, em metros (maior = mais suave)
+    relax_strength: 0.8,   // 0 a 1: quanto a Malha cede à curva da Rua
+    relax_reach: 12.0,     // até que distância da Rua, em metros
+    max_slope: 0.12,       // subida máxima da Rua, em metros por metro
+    street_width: 3.2,     // largura da terra batida; o resto das Células da Rua é beira de grama
+)
