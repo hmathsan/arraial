@@ -4,12 +4,12 @@
 Guardar a cidade em um arquivo pequeno e trazê-la de volta igual.
 
 ## Needs
-- core-07 e core-08.
+- core-07, core-08 e core-13.
 - ADR [0001](../adr/0001-voxels-derivados-da-descricao.md).
 
 ## Behavior
 - O player salva, carrega e começa uma cidade nova.
-- O arquivo guarda só descrições: seed do mapa, Malha já relaxada, Ruas, Lotes e parâmetros das Construções, hora do dia e câmera. Nenhum voxel é salvo.
+- O arquivo guarda só descrições: seed do mapa, Malha já relaxada, Ruas, Lotes e parâmetros das Construções, hora do dia e câmera. Nenhum voxel é salvo. O estado da água e do vento também não: ao carregar, eles recomeçam já em movimento.
 - Ao carregar, a cidade é gerada de novo, começando pelo que a câmera vê.
 
 ## Edge cases
