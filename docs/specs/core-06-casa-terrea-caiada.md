@@ -54,7 +54,7 @@ Gerar a primeira Construção 100% procedural: uma casa térrea luso-brasileira 
 - O estilo é reconhecível como colonial brasileiro.
 
 ## Result
-**2026-12-24: construída, falta o playtest e a medição de GPU no computador do usuário.** O gerador fica em `crates/arraial_map/src/house.rs`, as máscaras de colunas em `raster.rs`, os props em `prop.rs` e `assets/props`, e os knobs em `assets/config/house.ron`.
+**2026-12-24: construída.** Playtest aprovado pelo usuário no mesmo dia, inclusive a tecla V; o ajuste dos cantos de Rua, pedido nele, ainda não foi visto no jogo. O gerador fica em `crates/arraial_map/src/house.rs`, as máscaras de colunas em `raster.rs`, os props em `prop.rs` e `assets/props`, e os knobs em `assets/config/house.ron`.
 
 **Ver:** `cargo run --release -- --scene village` abre 22 casas em Lotes variados. `cargo run --release` abre o mapa vazio.
 - Confirmar um Lote já constrói a casa. Com a ferramenta de Lote, **V** sorteia outra versão da casa sob o cursor.
@@ -64,13 +64,20 @@ Gerar a primeira Construção 100% procedural: uma casa térrea luso-brasileira 
 - 5.694 casas em 100 mapas aleatórios, conferidas pelos voxels que chegam ao mundo: toda porta chega ao piso por degraus de 10 cm, todo vão está inteiro, reto e livre em frente, o telhado cobre toda a planta, nada sai do Lote além do beiral, nenhum prop é cortado e todo Quintal murado tem entrada. O teste comum usa 16 mapas; o de 100 roda com `cargo test -p arraial_map cem_mapas -- --ignored`.
 - Nenhum vão olha para outra casa a menos de 60 cm, o que inclui a parede dividida. 1.679 casas são geminadas.
 - A mesma descrição dá o mesmo hash, refeita de uma vez ou ação por ação, e remover tudo devolve o terreno.
-- **Tempo de geração:** mediana de 24 ms por casa, p95 de 63 ms e máximo de 176 ms, em um Xeon de 2,8 GHz na nuvem, com `opt-level = 3`. Não foi medido no Ryzen.
-- **Não verificado:** a janela do jogo, a tecla V, o custo de GPU e a luz indireta com as casas. O ambiente não tem placa de vídeo; as imagens da vila vieram de um desenho simples dos mesmos voxels.
+- **Tempo de geração:** mediana de cerca de 40 ms por casa, p95 de 100 ms e máximo de 300 ms (28, 74 e 219 ms antes do ajuste dos cantos de Rua), em um Xeon de 2,8 GHz na nuvem, com `opt-level = 3`. Não foi medido no Ryzen.
+
+**Medição** (cena `village`, RTX 5070, Vulkan, 1920×1080, release, rodada válida, antes do ajuste dos cantos de Rua): GPU com mediana de **1,69 ms** e p95 de 2,61 ms, com a meta em 2,7 ms. CPU com mediana de 2,64 ms. A cena tem 533.523 faces, 55 MiB de malhas e 155 mil pontos de luz.
 
 **Como funciona**
 - São duas etapas: a planta divide o Lote entre casa e Quintal, e a casa sobe a partir dela e das plantas vizinhas. `Town` guarda as duas e só refaz os Lotes cuja descrição mudou. Por isso a Fachada já acompanha uma Rua nova, o que adianta parte da core-07.
 - O telhado sobe com a distância até a borda da planta. Serve para qualquer contorno, e casas geminadas dividem o mesmo telhado.
 - A seed da casa vem da ação que criou o Lote, não do número dele. Isso resolve o limite anotado na core-05.
+
+**Cantos de Rua sem uso** (pedido no playtest): quando a Rua vira dentro de uma Célula, um canto dela ficava vazio e sem dono, cerca de 3 m² cada.
+- Esse canto agora é do Lote ao lado. A casa ou o Quintal chega até a beira da Rua, e o contorno azul acompanha.
+- A Malha não muda, e a Rua continua dona da Célula. Só a sobra além da terra batida e de uma beira de grama passa ao Lote do mesmo lado; entre dois Lotes, ao mais próximo.
+- Testado com o traçado do playtest (a Rua anda uma Célula para o lado) em 60 cantos. Em outros 14, de Ruas retas, sobrou 1 m² sem dono em 46.
+- Sem Lote ao lado, o canto continua sendo grama.
 
 **Escolhas que a spec não definia**
 - **Janelas em parede diagonal:** o trecho da janela também é endireitado, até 90 cm (`max_jog`). Sem isso, só casas alinhadas aos eixos teriam janelas.

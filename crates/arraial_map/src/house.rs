@@ -369,17 +369,22 @@ impl Map {
         let mut hasher = DefaultHasher::new();
         format!("{:?}", self.knobs).hash(&mut hasher);
         let lot = &self.lots[&id];
-        let near: BTreeSet<u32> = lot
-            .cells
-            .iter()
-            .flat_map(|&c| self.grid.cells[c as usize])
-            .flat_map(|v| self.grid.around(v))
-            .copied()
-            .collect();
+        let ring = |cells: &BTreeSet<u32>| -> BTreeSet<u32> {
+            let corners = cells.iter().flat_map(|&c| self.grid.cells[c as usize]);
+            corners.flat_map(|v| self.grid.around(v)).copied().collect()
+        };
+        // Duas voltas: o Lote avança sobre a beira das Ruas, e a casa olha uns metros além dela.
+        let near = ring(&ring(&lot.cells.iter().copied().collect()));
         for &c in &near {
             let bits = self.grid.corners(c).map(|p| p.to_array().map(f32::to_bits));
             let lift = self.grid.cells[c as usize].map(|v| self.lift[v as usize].to_bits());
             (c, bits, lift, self.is_street(c), self.lot_at(c)).hash(&mut hasher);
+            // Onde a Rua passa decide o que o Lote ocupa da beira dela.
+            for track in self.shape(c).into_iter().flat_map(|s| s.tracks) {
+                track
+                    .map(|p| p.to_array().map(f32::to_bits))
+                    .hash(&mut hasher);
+            }
         }
         let lots: BTreeSet<u32> = near.iter().filter_map(|&c| self.lot_at(c)).collect();
         for l in lots {
@@ -457,14 +462,23 @@ impl Map {
     /// Etapa 1: a casa ocupa a faixa do Lote junto à frente, e o Quintal o que sobra.
     fn plan(&self, knobs: &HouseKnobs, id: u32) -> Plan {
         let lot = &self.lots[&id];
+        // As Células de Rua ao lado contam: a sobra delas é do Lote.
+        let beside = lot
+            .cells
+            .iter()
+            .flat_map(|&c| self.grid.neighbors[c as usize])
+            .flatten()
+            .filter(|&c| self.is_street(c));
         let (min, max) = lot
             .cells
             .iter()
-            .map(|&c| crate::columns(&self.grid.corners(c)))
+            .copied()
+            .chain(beside)
+            .map(|c| crate::columns(&self.grid.corners(c)))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
             .unwrap();
         let raster = Raster::new(min - 2, max + 2);
-        let owner = self.owners(raster);
+        let owner = self.owners(raster, &self.cells_in(raster));
         let facade = self.facade(&lot.cells);
         let street = facade.is_some();
         let front = facade.unwrap_or_else(|| self.open_side(&lot.cells));
@@ -606,14 +620,6 @@ impl Map {
         }
     }
 
-    /// O Lote de cada coluna.
-    fn owners(&self, raster: Raster) -> Vec<Option<u32>> {
-        self.cells_in(raster)
-            .into_iter()
-            .map(|c| c.and_then(|c| self.lot_at(c)))
-            .collect()
-    }
-
     /// Etapa 2: paredes, telhado, vãos, muro e props.
     fn house(&self, knobs: &HouseKnobs, id: u32, plans: &BTreeMap<u32, &Plan>) -> House {
         let builder = Site::new(self, knobs, id, plans);
@@ -701,10 +707,7 @@ impl<'a> Site<'a> {
             let i = raster.index(near.point(from)).unwrap();
             (cells[i], ground[i]) = (cell, top);
         }
-        let owner: Vec<Option<u32>> = cells
-            .iter()
-            .map(|c| c.and_then(|c| map.lot_at(c)))
-            .collect();
+        let owner = map.owners(raster, &cells);
         let mut site = Self {
             map,
             knobs,
@@ -1298,12 +1301,12 @@ impl<'a> Site<'a> {
                         }
                         if !mine(j) {
                             // Fora do mapa ou em outro Lote não é passagem.
-                            let cell = self.cells[j]?;
-                            if self.owner[j].is_some() && !anywhere {
+                            let blocked = self.cells[j].is_none() || self.owner[j].is_some();
+                            if blocked && !anywhere {
                                 return None;
                             }
                             out = true;
-                            if self.map.is_street(cell) {
+                            if self.cells[j].is_some_and(|c| self.map.is_street(c)) {
                                 street = -400.0;
                             }
                         }
@@ -1322,7 +1325,12 @@ impl<'a> Site<'a> {
         // Em uma passagem estreita ao lado da casa o portão é menor.
         let doors = openings.iter().filter(|o| o.kind == OpeningKind::Door);
         let shut_in = doors.count() < 2;
-        let gates = [(9, 6.0, false), (4, 4.5, false), (4, 4.5, true)];
+        let gates = [
+            (9, 6.0, false),
+            (4, 4.5, false),
+            (4, 4.5, true),
+            (2, 3.5, true),
+        ];
         // Cercado por vizinhos e sem porta para o Quintal: o portão dá para um deles.
         let found = gates
             .iter()

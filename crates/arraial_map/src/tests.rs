@@ -10,7 +10,7 @@ fn map(seed: u32) -> Map {
 }
 
 /// Traçado que passa pelos pontos dados.
-fn stroke(map: &Map, points: &[Vec2]) -> Vec<u32> {
+pub(crate) fn stroke(map: &Map, points: &[Vec2]) -> Vec<u32> {
     let mut stroke = Stroke::default();
     for &p in points {
         stroke.extend(map.grid(), p);

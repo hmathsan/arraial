@@ -1117,10 +1117,10 @@ const SPECS = [
 
   ["core", "2. Construir", "core-04-terreno-malha-e-ruas.md", "core-04 Terreno, Malha e Ruas", "done", "Aprovada em 2026-12-23. 11 testes novos, com 100 seeds; mapa com Ruas em 1,25 ms de GPU na RTX 5070 (meta 2,7 ms). Confirmar uma Rua longa trava um quadro por 62 a 73 ms: a dividir na core-07"],
   ["core", "2. Construir", "core-05-lotes.md", "core-05 Lotes", "done", "Aprovada em 2026-12-24. 6 testes novos; contorno sem falhas em 100 seeds"],
-  ["core", "2. Construir", "core-06-casa-terrea-caiada.md", "core-06 Casa térrea caiada", "partial", "Construída em 2026-12-24; falta o playtest e medir a GPU. 5.694 casas conferidas em 100 mapas; mediana de 24 ms por casa, na nuvem", true],
-  ["core", "2. Construir", "core-07-readaptacao.md", "core-07 Readaptação", "blocked", "Depende de core-06. 2 ⚠️: Rua sobre Lote ocupado e transição"],
+  ["core", "2. Construir", "core-06-casa-terrea-caiada.md", "core-06 Casa térrea caiada", "done", "Aprovada em 2026-12-24. 5.694 casas conferidas em 100 mapas; 22 casas em 1,69 ms de GPU na RTX 5070 (meta 2,7 ms). Gerar uma casa leva cerca de 40 ms na nuvem: a dividir na core-07"],
+  ["core", "2. Construir", "core-07-readaptacao.md", "core-07 Readaptação", "refine", "2 ⚠️: Rua sobre Lote ocupado e transição", true],
 
-  ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água e costa", "blocked", "Depende de core-04 e core-06. 2 ⚠️: costa ou rio primeiro e quem escolhe o ponto de chegada"],
+  ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água e costa", "refine", "2 ⚠️: costa ou rio primeiro e quem escolhe o ponto de chegada"],
   ["core", "3. Mundo vivo e fechamento", "core-09-hora-do-dia-e-acabamento.md", "core-09 Hora do dia e acabamento", "blocked", "Depende de core-03, core-06 e core-08. 0 ⚠️"],
   ["core", "3. Mundo vivo e fechamento", "core-10-salvar-e-carregar.md", "core-10 Salvar e carregar", "blocked", "Depende de core-07 e core-08. 2 ⚠️: geradores que mudam e salvamento automático"],
   ["core", "3. Mundo vivo e fechamento", "core-11-teste-de-carga-e-fechamento.md", "core-11 Teste de carga e fechamento", "blocked", "Depende de core-01 a core-10. 1 ⚠️: processador e memória mínimos"],
@@ -1129,7 +1129,7 @@ const SPECS = [
 ];
 
 const NEXT = [
-  "Playtest da core-06 (cargo run --release -- --scene village) e medição com -- --measure village.",
+  "Confirmar os 2 ⚠️ de core-07 (Rua sobre Lote ocupado e transição).",
 ];
 
 /* ── UI Implementation (no edits needed when updating specs) ──── */

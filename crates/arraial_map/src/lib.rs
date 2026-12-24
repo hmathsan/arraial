@@ -160,6 +160,13 @@ struct Shape {
     full: [bool; 4],
 }
 
+/// O que sobra de uma Célula de Rua para os Lotes encostados nela.
+struct Verge {
+    shape: Shape,
+    /// Arestas que dão para um Lote.
+    edges: Vec<(Vec2, Vec2, u32)>,
+}
+
 /// Tudo de que depende a aparência de uma Célula além do relevo natural.
 type Look = Option<(Option<Shape>, [Vec2; 4], [f32; 4])>;
 
@@ -376,6 +383,115 @@ impl Map {
                 .tracks
                 .iter()
                 .any(|&[a, b]| grid::segment_distance(p, a, b) < half)
+    }
+
+    /// Distância do meio da Rua até onde um Lote pode chegar: a terra batida e uma beira de grama.
+    fn curb(&self) -> f32 {
+        self.knobs.street_width / 2.0 + RAGGED * 0.8
+    }
+
+    fn verge(&self, cell: u32) -> Option<Verge> {
+        let corners = self.grid.corners(cell);
+        let edges: Vec<_> = (0..4)
+            .filter_map(|k| {
+                let lot = self.lot_at(self.grid.neighbors[cell as usize][k]?)?;
+                Some((corners[k], corners[(k + 1) % 4], lot))
+            })
+            .collect();
+        let shape = self.shape(cell).filter(|_| !edges.is_empty())?;
+        Some(Verge { shape, edges })
+    }
+
+    /// O Lote que ocupa um ponto da beira de uma Célula de Rua: o mais próximo do mesmo lado dela.
+    /// Sem isso, um canto da Célula que a Rua não usa ficaria vazio e sem dono.
+    fn verge_owner(&self, verge: &Verge, cell: u32, p: Vec2) -> Option<u32> {
+        let tracks = &verge.shape.tracks;
+        let to_track = |p: Vec2| {
+            let far = tracks.iter().map(|&[a, b]| grid::segment_distance(p, a, b));
+            far.fold(f32::MAX, f32::min)
+        };
+        // Além do meio-fio só há terra batida nos cantos cheios de um largo.
+        let square = || {
+            verge.shape.full.contains(&true)
+                && self.is_track(&verge.shape, self.grid.uv(cell, p), p)
+        };
+        if to_track(p) <= self.curb() || square() {
+            return None;
+        }
+        let nearest = |&(a, b, lot): &(Vec2, Vec2, u32)| {
+            let t = (p - a).dot(b - a) / a.distance_squared(b);
+            (a.lerp(b, t.clamp(0.0, 1.0)), lot)
+        };
+        verge
+            .edges
+            .iter()
+            .map(nearest)
+            // Do outro lado da Rua não vale.
+            .filter(|&(q, _)| (1..8).all(|i| to_track(p.lerp(q, i as f32 / 8.0)) > 0.4))
+            .min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p)))
+            .map(|(_, lot)| lot)
+    }
+
+    /// Cantos de Célula de Rua cercados pelo mesmo Lote, que os ocupa: `(Rua, canto, ponto)`, onde
+    /// `ponto` é a posição na Célula da Rua até onde o Lote chega.
+    pub fn filled_corners(&self, lot: u32) -> Vec<(u32, usize, Vec2)> {
+        let Some(cells) = self.lots.get(&lot).map(|l| &l.cells) else {
+            return vec![];
+        };
+        let mut streets: Vec<u32> = cells
+            .iter()
+            .flat_map(|&c| self.grid.neighbors[c as usize])
+            .flatten()
+            .filter(|&c| self.is_street(c))
+            .collect();
+        streets.sort_unstable();
+        streets.dedup();
+        let units = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+        let mut filled = Vec::new();
+        for street in streets {
+            let around = self.grid.neighbors[street as usize];
+            let mine = |k: usize| around[k % 4].is_some_and(|n| self.lot_at(n) == Some(lot));
+            let Some(verge) = self.verge(street) else {
+                continue;
+            };
+            for k in (0..4).filter(|&k| mine(k) && mine(k + 3)) {
+                let at = |t: f32| units[k].lerp(units[(k + 2) % 4], t);
+                let corners = self.grid.corners(street);
+                // Do canto para o meio, enquanto o chão for do Lote.
+                let reach = (1..=40)
+                    .map(|i| i as f32 / 40.0)
+                    .take_while(|&t| {
+                        let uv = at(t);
+                        let [a, b, c, d] = corners;
+                        let p = a.lerp(b, uv.x).lerp(d.lerp(c, uv.x), uv.y);
+                        self.verge_owner(&verge, street, p) == Some(lot)
+                    })
+                    .last();
+                filled.extend(reach.map(|t| (street, k, at(t))));
+            }
+        }
+        filled
+    }
+
+    /// O Lote de cada coluna, dadas as Células delas.
+    fn owners(&self, raster: Raster, cells: &[Option<u32>]) -> Vec<Option<u32>> {
+        let mut near = vec![false; self.street.len()];
+        for &cell in cells.iter().flatten() {
+            near[cell as usize] = self.is_street(cell);
+        }
+        let verges: Vec<Option<Verge>> = (0..)
+            .zip(near)
+            .map(|(cell, near)| near.then(|| self.verge(cell)).flatten())
+            .collect();
+        let owner = |(i, cell): (usize, &Option<u32>)| {
+            let cell = (*cell)?;
+            if !self.is_street(cell) {
+                return self.lot_at(cell);
+            }
+            let p = (raster.point(i).as_vec2() + 0.5) * VOXEL;
+            self.verge_owner(verges[cell as usize].as_ref()?, cell, p)
+        };
+        cells.iter().enumerate().map(owner).collect()
     }
 
     /// Altura do chão em um ponto da Célula, em metros. `uv` como em [`Grid::uv`].

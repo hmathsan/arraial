@@ -57,11 +57,11 @@ fn check(map: &Map, town: &Town, world: &VoxelWorld, id: u32, context: &str) {
     let at = |p: IVec2, y: i32| world.get(IVec3::new(p.x, y, p.y));
     let (lo, hi) = house.area();
     let raster = Raster::new(lo, hi);
-    let owner: Vec<Option<u32>> = map
-        .cells_in(raster)
-        .into_iter()
-        .map(|c| c.and_then(|c| map.lot_at(c)))
-        .collect();
+    let owner = map.owners(raster, &map.cells_in(raster));
+    // A beira da Rua pode ser do Lote; a terra batida, nunca.
+    let street = map.columns(raster).into_iter().map(|c| c.1 == STREET);
+    let blocked = street.zip(&owner).filter(|(s, o)| *s && o.is_some());
+    assert_eq!(blocked.count(), 0, "{context}: Lote sobre a Rua");
     let ground: Vec<i32> = map.columns(raster).into_iter().map(|c| c.0).collect();
     let is_house = |p: IVec2| plan.is_house(p);
     let elsewhere = |p: IVec2| {
@@ -254,10 +254,134 @@ fn check_maps(seeds: std::ops::Range<u32>) {
     assert!(bare * 50 < houses);
 }
 
+/// O caso do playtest: a Rua vira dentro de uma Célula e o canto que ela não usa entra no Lote.
+#[test]
+fn nao_sobra_triangulo_vazio_entre_a_rua_e_o_lote() {
+    let (mut corners, mut filled, mut left, mut area) = (0, 0, 0.0f32, 0.0f32);
+    for seed in 0..30 {
+        let mut map = Map::new(MapKnobs { seed, ..default() });
+        let along = Vec2::from_angle(seed as f32 * 0.37);
+        let street = crate::tests::stroke(&map, &[along * -40.0, along * 40.0]);
+        map.apply(Action::Draw(street.clone()));
+        let mut beside: Vec<u32> = street
+            .iter()
+            .filter(|&&c| map.grid.center(c).dot(along).abs() < 14.0)
+            .flat_map(|&c| map.grid.around(map.grid.cells[c as usize][0]).to_vec())
+            .chain(
+                street
+                    .iter()
+                    .flat_map(|&c| map.grid.neighbors[c as usize])
+                    .flatten(),
+            )
+            .filter(|&c| !map.is_street(c) && map.grid.center(c).dot(along.perp()) > 0.0)
+            .filter(|&c| map.grid.center(c).dot(along).abs() < 14.0)
+            .collect();
+        beside.sort_unstable();
+        beside.dedup();
+        let cells = map.grid.connected(beside[0], &beside);
+        map.apply(Action::Build { lot: 0, cells });
+        let raster = Raster::new(IVec2::splat(-420), IVec2::splat(420));
+        let cells = map.cells_in(raster);
+        let owner = map.owners(raster, &cells);
+        let ground = map.columns(raster);
+        let ends = map.filled_corners(0);
+        filled += ends.len();
+        for &c in &street {
+            let mine = |k: usize| {
+                map.grid.neighbors[c as usize][k % 4].is_some_and(|n| map.lot_at(n) == Some(0))
+            };
+            for k in (0..4).filter(|&k| mine(k) && mine(k + 3)) {
+                corners += 1;
+                // O quarto da Célula junto ao canto: tudo que não é Rua nem a beira dela.
+                for i in (0..raster.len()).filter(|&i| cells[i] == Some(c)) {
+                    let p = (raster.point(i).as_vec2() + 0.5) * VOXEL;
+                    let uv = map.grid.uv(c, p) - [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y][k];
+                    if uv.abs().max_element() < 0.5 && ground[i].1 != STREET {
+                        area += VOXEL * VOXEL;
+                        left += if owner[i].is_none() {
+                            VOXEL * VOXEL
+                        } else {
+                            0.0
+                        };
+                    }
+                }
+            }
+        }
+    }
+    println!("{corners} cantos, {filled} ocupados, {area:.0} m² sem Rua, {left:.0} m² sem dono");
+    assert!(corners > 10 && filled == corners && left < area * 0.05);
+}
+
+/// O traçado do playtest: a Rua sobe, anda uma Célula para o lado e continua. As duas Células lado a
+/// lado têm, cada uma, um canto que a Rua não usa.
+#[test]
+fn rua_que_anda_uma_celula_para_o_lado_nao_deixa_cantos_vazios() {
+    let mut tried = 0;
+    for seed in 0..30 {
+        let mut map = Map::new(MapKnobs { seed, ..default() });
+        let grid = map.grid.clone();
+        let turn = |from: u32, at: u32, by: usize| {
+            let k = grid.shared_edge(at, from)?;
+            grid.neighbors[at as usize][(k + by) % 4]
+        };
+        let path = |start: u32| -> Option<Vec<u32>> {
+            let second = grid.neighbors[start as usize][0]?;
+            let left = turn(start, second, 2)?;
+            let right = turn(second, left, 1)?;
+            let up = turn(left, right, 3)?;
+            let end = turn(right, up, 2)?;
+            let path = vec![start, second, left, right, up, end];
+            let unique: BTreeSet<u32> = path.iter().copied().collect();
+            // Só vizinhas em sequência, como o traçado garante.
+            let thin =
+                (0..6).all(|i| (i + 2..6).all(|j| grid.shared_edge(path[i], path[j]).is_none()));
+            (unique.len() == 6 && thin).then_some(path)
+        };
+        let middle = grid.cell_at(Vec2::ZERO).unwrap();
+        let mut near: Vec<u32> = (0..grid.cells.len() as u32).collect();
+        near.sort_by(|&a, &b| {
+            let far = |c| grid.center(c).distance(grid.center(middle));
+            far(a).total_cmp(&far(b))
+        });
+        let Some(path) = near.into_iter().take(100).find_map(path) else {
+            continue;
+        };
+        map.apply(Action::Draw(path.clone()));
+        for (lot, street) in [(0, path[2]), (1, path[3])] {
+            // O canto em que as duas arestas livres da Célula se encontram.
+            let free = |k: usize| {
+                map.grid.neighbors[street as usize][k % 4].is_some_and(|n| !map.is_street(n))
+            };
+            let Some(k) = (0..4).find(|&k| free(k) && free(k + 3)) else {
+                continue;
+            };
+            let vertex = map.grid.cells[street as usize][k];
+            let mut cells = map.grid.around(vertex).to_vec();
+            cells.retain(|&c| !map.is_street(c) && map.lot_at(c).is_none());
+            cells.sort_unstable();
+            map.apply(Action::Build { lot, cells });
+            if !map.lots().contains_key(&lot) {
+                continue;
+            }
+            tried += 1;
+            let found = map.filled_corners(lot);
+            assert!(
+                found
+                    .iter()
+                    .any(|&(c, corner, _)| (c, corner) == (street, k)),
+                "seed {seed}, Lote {lot}"
+            );
+        }
+    }
+    println!("{tried} cantos");
+    assert!(tried > 30);
+}
+
 #[test]
 fn mesma_descricao_gera_os_mesmos_voxels() {
     let knobs = HouseKnobs::default();
-    for seed in 0..2 {
+    // A seed 2 já pegou uma casa que não se refazia com uma mudança do outro lado da Rua.
+    for seed in 1..3 {
         let (map, built) = town(seed, &knobs);
         let print = world(&map, &built).fingerprint();
         let again = Map::replay(map.knobs().clone(), map.actions());

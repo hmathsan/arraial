@@ -70,7 +70,7 @@ Dar ao player um terreno com colinas suaves e uma Malha irregular sobre a qual e
 - A altura da Rua é o meio-termo entre só cortar e só aterrar o relevo, respeitando a inclinação máxima. Ela depende das Ruas que existem, não da ordem.
 
 **Escolhas que a spec não definia**
-- **Beira de grama:** a Rua é dona das Células inteiras, mas a terra batida é uma faixa de 3,2 m pelo meio delas (`street_width`). Com a Célula toda pintada, uma Rua em diagonal parecia uma escada de blocos.
+- **Beira de grama:** (desde a core-06, o canto que a Rua não usa é do Lote ao lado) a Rua é dona das Células inteiras, mas a terra batida é uma faixa de 3,2 m pelo meio delas (`street_width`). Com a Célula toda pintada, uma Rua em diagonal parecia uma escada de blocos.
 - **Inclinação máxima:** nenhum traçado é recusado; o terreno é cortado e aterrado até caber no limite.
 - **Uma Rua pronta conta como algo construído:** a próxima não a move.
 - **Apagar** devolve o relevo, mas a Malha continua como relaxou.
