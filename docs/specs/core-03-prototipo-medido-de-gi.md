@@ -107,3 +107,16 @@ Teste sem janela: o sol gira 28° em 0,7 s, e os pontos são comparados com a lu
 - **Alternativas testadas:** só dobrar ou quadruplicar os raios reduz a oscilação, mas não acelera a luz; só aumentar a frequência acelera, mas oscila mais.
 - **Quando custa sempre:** com construções mudando sem parar, como ao arrastar uma Rua (core-07), ou com o sol girando mais de 3° por segundo a 60 fps, o reforço não desliga.
 - **Padrão:** o Ultra, por decisão do usuário (the user, 2026-12-23). A escolha do nível pelo player fica para a tela de configuração, na core-09.
+
+**2026-12-24: teste do cômodo deixou de falhar às vezes.** O defeito estava no teste, não na luz: nenhum shader ou knob mudou.
+- **Causa:** o traçado é determinístico, e com a mesma volta e fase a luz sai idêntica. Mas o teste rodava quadros até a placa devolver o buffer, e isso levava de 4 a 7 quadros. Depois de 11 leituras, a parede caía em uma volta ou fase diferente a cada rodada, com outras direções de raio. A rotação das direções e a ordem dos pontos de luz não causam variação: rodadas separadas com a mesma volta e fase deram valores iguais.
+- **Margem:** o limite de 70% era comparado com um ponto de luz só, que varia muito com a volta em que a parede cai. Medido em 210 inícios diferentes, 10 voltas depois de abrir (nível 3), contra um cômodo igual que já nasceu aberto:
+
+| Medida | Mínimo | Média | Máximo | Desvio |
+|---|---|---|---|---|
+| Um ponto (como era; contra 160,9) | 67% | 78% | 88% | 4,3% |
+| Média do piso, grade de 8×8 (como ficou) | 76% | 78% | 80% | 0,8% |
+
+- **A luz não está abaixo do esperado:** em 10 voltas ela chega a 78% em média, de acordo com os cerca de 70% em 180 quadros e 85% em 300 registrados acima. Com 256 raios por ponto, quase sem ruído, um ponto chega a 80%.
+- **Correção:** a leitura agora espera a placa e gasta sempre 2 quadros, e o teste compara a média do piso. O limite continua em 70%. Em 5 voltas a média do piso é de 55%, então uma luz com metade da velocidade ainda reprova.
+- **Ultra:** em 100 quadros, a média do piso fica entre 76% e 78% em 100 inícios, com o cômodo nascido fechado. No teste ele guarda um resto de luz de antes, e a média chega a 83%.

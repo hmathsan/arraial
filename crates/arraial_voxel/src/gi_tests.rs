@@ -49,7 +49,10 @@ fn app(world: VoxelWorld) -> App {
     app
 }
 
-/// Roda `frames` quadros e devolve o conteúdo do buffer escolhido.
+/// Roda `frames` quadros e devolve o conteúdo do buffer escolhido no quadro seguinte.
+///
+/// Espera a placa a cada quadro da leitura, para o total de quadros ser sempre o mesmo: a direção
+/// dos raios depende da contagem de quadros, e um a mais já muda a luz lida depois.
 fn run(app: &mut App, frames: usize, buffer: impl Fn(&World) -> Handle<ShaderBuffer>) -> Vec<u8> {
     for _ in 0..frames {
         app.update();
@@ -64,11 +67,11 @@ fn run(app: &mut App, frames: usize, buffer: impl Fn(&World) -> Handle<ShaderBuf
             *sink.lock().unwrap() = event.data.clone();
         })
         .id();
-    for _ in 0..200 {
+    // Um quadro copia o buffer; o seguinte entrega a cópia.
+    for _ in 0..2 {
         app.update();
-        if !out.lock().unwrap().is_empty() {
-            break;
-        }
+        let device = app.world().resource::<RenderDevice>();
+        device.poll(PollType::wait_indefinitely()).unwrap();
     }
     app.world_mut().despawn(reader);
     let data = std::mem::take(&mut *out.lock().unwrap());
@@ -295,6 +298,24 @@ fn probe_mean(probes: &[u32], grid: &GiGrid, p: Vec3) -> f32 {
     probe[..6].iter().map(|&v| mean(v)).sum::<f32>() / 6.0
 }
 
+/// Luz perto do piso de um cômodo de 4 m com canto em `min`: média e máximo de uma grade 8x8.
+/// A média serve para comparar: um ponto só varia uns 5% conforme a volta, e a grade, menos de 1%.
+fn floor_light(probes: &[u32], grid: &GiGrid, min: IVec3) -> (f32, f32) {
+    let (mut sum, mut count, mut max) = (0.0, 0, 0.0f32);
+    for x in 0..8 {
+        for z in 0..8 {
+            let offset = Vec3::new(0.6 + x as f32 * 0.38, 0.2, 0.6 + z as f32 * 0.38);
+            let p = min.as_vec3() * VOXEL + offset;
+            if grid.get(grid.cell_at(p)) & SOLID == 0 {
+                let light = probe_mean(probes, grid, p);
+                (sum, count, max) = (sum + light, count + 1, max.max(light));
+            }
+        }
+    }
+    assert!(count > 0, "nenhum ponto de luz no cômodo em {min}");
+    (sum / count as f32, max)
+}
+
 #[test]
 fn comodo_fica_escuro_ate_abrir_uma_parede() {
     // Paredes e teto de 20 cm, com um canto fora do alinhamento das células; e o mesmo cômodo
@@ -325,20 +346,10 @@ fn comodo_fica_escuro_ate_abrir_uma_parede() {
     });
     let probes = words(&data);
     let grid = app.world().resource::<GiGrid>();
-    let at = |min: IVec3, offset: Vec3| (min.as_vec3() * VOXEL) + offset;
 
     let outside = probe_mean(&probes, grid, Vec3::new(0.2, 0.2, 5.0));
-    let opened = probe_mean(&probes, grid, at(open, Vec3::new(2.0, 0.2, 2.0)));
-    let mut darkest = 0.0f32;
-    for x in 0..8 {
-        for z in 0..8 {
-            let offset = Vec3::new(0.6 + x as f32 * 0.38, 0.2, 0.6 + z as f32 * 0.38);
-            let p = at(closed, offset);
-            if grid.get(grid.cell_at(p)) & SOLID == 0 {
-                darkest = darkest.max(probe_mean(&probes, grid, p));
-            }
-        }
-    }
+    let (opened, _) = floor_light(&probes, grid, open);
+    let (_, darkest) = floor_light(&probes, grid, closed);
     println!("fora: {outside}, cômodo aberto: {opened}, máximo no fechado: {darkest}");
     assert!(outside > 100.0);
     assert!(opened > outside * 0.02 && opened < outside);
@@ -346,18 +357,22 @@ fn comodo_fica_escuro_ate_abrir_uma_parede() {
     assert!(darkest < outside * 0.001, "{darkest} contra {outside}");
 
     // Cena parada: a luz assenta e não oscila.
-    let inside = at(closed, Vec3::new(2.0, 0.2, 2.0));
-    let shadow = at(open, Vec3::new(2.0, 0.2, 2.0));
+    let shadow = open.as_vec3() * VOXEL + Vec3::new(2.0, 0.2, 2.0);
     run(&mut app, 20 * 100, |w| {
         w.resource::<GiRender>().probes.clone()
     });
-    let sample = |app: &mut App, frames: usize, p: Vec3| {
-        let data = run(app, frames, |w| w.resource::<GiRender>().probes.clone());
-        probe_mean(&words(&data), app.world().resource::<GiGrid>(), p)
+    let read = |app: &mut App, frames: usize| {
+        words(&run(app, frames, |w| {
+            w.resource::<GiRender>().probes.clone()
+        }))
     };
-    let before = sample(&mut app, 1, shadow);
+    let sample = |app: &mut App, frames: usize| {
+        let probes = read(app, frames);
+        probe_mean(&probes, app.world().resource::<GiGrid>(), shadow)
+    };
+    let before = sample(&mut app, 1);
     for _ in 0..8 {
-        let now = sample(&mut app, 37, shadow);
+        let now = sample(&mut app, 37);
         assert!((now / before - 1.0).abs() < 0.02, "{before} -> {now}");
     }
 
@@ -369,22 +384,27 @@ fn comodo_fica_escuro_ate_abrir_uma_parede() {
             voxels.set_chunk(chunk, new.collect());
         }
     };
+    let inside = |app: &mut App, frames: usize| {
+        let probes = read(app, frames);
+        floor_light(&probes, app.world().resource::<GiGrid>(), closed).0
+    };
     set_wall(&mut app, true);
-    let lit = sample(&mut app, 20 * 10, inside);
+    let lit = inside(&mut app, 20 * 10);
     println!("sem a parede: {lit}");
     assert!(lit > opened * 0.7, "{lit} contra {opened}");
 
     // No Ultra a mesma mudança entra na metade do tempo.
     app.world_mut().resource_mut::<GiKnobs>().quality = 3;
     set_wall(&mut app, false);
-    let closed_again = sample(&mut app, 20 * 100, inside);
+    let closed_again = inside(&mut app, 20 * 100);
     // Limite conhecido: fechar um cômodo que já estava claro deixa um resto de luz rebatendo.
+    println!("fechado de novo: {closed_again}");
     assert!(
         closed_again < opened * 0.2,
         "{closed_again} contra {opened}"
     );
     set_wall(&mut app, true);
-    let lit = sample(&mut app, 20 * 5, inside);
+    let lit = inside(&mut app, 20 * 5);
     println!("sem a parede, Ultra: {lit}");
     assert!(lit > opened * 0.7, "{lit} contra {opened}");
 }
