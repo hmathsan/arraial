@@ -1120,16 +1120,19 @@ const SPECS = [
   ["core", "2. Construir", "core-06-casa-terrea-caiada.md", "core-06 Casa térrea caiada", "done", "Aprovada em 2026-12-24. 5.694 casas conferidas em 100 mapas; 22 casas em 1,69 ms de GPU na RTX 5070 (meta 2,7 ms). Gerar uma casa leva cerca de 40 ms na nuvem: a dividir na core-07"],
   ["core", "2. Construir", "core-07-readaptacao.md", "core-07 Readaptação", "refine", "2 ⚠️: Rua sobre Lote ocupado e transição", true],
 
-  ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água e costa", "refine", "2 ⚠️: costa ou rio primeiro e quem escolhe o ponto de chegada"],
-  ["core", "3. Mundo vivo e fechamento", "core-09-hora-do-dia-e-acabamento.md", "core-09 Hora do dia e acabamento", "blocked", "Depende de core-03, core-06 e core-08. 0 ⚠️"],
-  ["core", "3. Mundo vivo e fechamento", "core-10-salvar-e-carregar.md", "core-10 Salvar e carregar", "blocked", "Depende de core-07 e core-08. 2 ⚠️: geradores que mudam e salvamento automático"],
-  ["core", "3. Mundo vivo e fechamento", "core-11-teste-de-carga-e-fechamento.md", "core-11 Teste de carga e fechamento", "blocked", "Depende de core-01 a core-10. 1 ⚠️: processador e memória mínimos"],
+  ["core", "3. Mundo vivo e fechamento", "core-12-prototipo-medido-de-movimento.md", "core-12 Protótipo de voxels em movimento", "refine", "1 ⚠️: ritmo de 10 ticks por segundo. Grama, árvores e água andam uma casa do grid por tick (ADR 0004). Há um protótipo no navegador, em prototypes/voxels-em-movimento.html; falta medir a GPU no jogo. Orçamento proposto: 0,6 ms"],
+  ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água: rio com correnteza", "refine", "3 ⚠️: rio antes do mar, nível fixo e quem escolhe o ponto de chegada. Revista em 2026-12-24: os voxels da água andam com a correnteza. Depende também de core-12"],
+  ["core", "3. Mundo vivo e fechamento", "core-13-vegetacao.md", "core-13 Vegetação", "refine", "2 ⚠️: espécies do core e papel do player. Grama, arbustos e árvores que balançam voxel a voxel e saem do caminho de Ruas e Lotes. Depende de core-08 e core-12"],
+  ["core", "3. Mundo vivo e fechamento", "core-09-hora-do-dia-e-acabamento.md", "core-09 Hora do dia e acabamento", "blocked", "Depende de core-03, core-06, core-08 e core-13. 0 ⚠️"],
+  ["core", "3. Mundo vivo e fechamento", "core-10-salvar-e-carregar.md", "core-10 Salvar e carregar", "blocked", "Depende de core-07, core-08 e core-13. 2 ⚠️: geradores que mudam e salvamento automático"],
+  ["core", "3. Mundo vivo e fechamento", "core-11-teste-de-carga-e-fechamento.md", "core-11 Teste de carga e fechamento", "blocked", "Depende de core-01 a core-10, core-12 e core-13. 1 ⚠️: processador e memória mínimos"],
 
   ["design", "Game design", "design-01-game-design.md", "design-01 Game design", "refine", "11 ⚠️. Rascunho com as ideias do usuário, a detalhar depois de core-11. A abordagem sobre escravidão e povos indígenas vem antes das outras decisões"],
 ];
 
 const NEXT = [
   "Confirmar os 2 ⚠️ de core-07 (Rua sobre Lote ocupado e transição).",
+  "Ver o protótipo de voxels em movimento e confirmar os 6 ⚠️ de core-12, core-08 e core-13.",
 ];
 
 /* ── UI Implementation (no edits needed when updating specs) ──── */

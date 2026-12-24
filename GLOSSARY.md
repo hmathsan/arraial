@@ -16,6 +16,20 @@ _Evitar_: tile, quadrado, bloco
 O menor cubo de que tudo no mundo é feito. Não se confunde com a **Célula**, que é muito maior e irregular.
 _Evitar_: bloco, pixel 3D
 
+## Movimento
+
+**Tick** (`Tick`):
+O passo fixo em que a vegetação e a água mudam. Em um tick, um **Voxel** anda no máximo uma casa do grid.
+_Evitar_: quadro, frame
+
+**Grão** (`Grain`):
+Um **Voxel** da superfície da água que a correnteza carrega.
+_Evitar_: partícula, gota
+
+**Pose** (`Pose`):
+Um dos formatos prontos de uma planta, entre os quais ela alterna conforme o vento.
+_Evitar_: animação, quadro
+
 ## Construir
 
 **Rua** (`Street`):
