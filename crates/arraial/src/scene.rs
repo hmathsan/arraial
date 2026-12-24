@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use arraial_map::{Action, HouseKnobs, LotKnobs, Map, MapKnobs, Stroke};
+use arraial_map::{Action, HouseKnobs, LotKnobs, Map, MapKnobs, Stroke, WorksKnobs};
 use arraial_voxel::{
     GiKnobs, GiStats, GiSwitch, LodFocus, VoxelKnobs, VoxelPlugin, VoxelStats, setup_test_scene,
 };
 use bevy::prelude::*;
 
+use crate::builder::{Builder, Drawing, PreviewPlugin};
 use crate::camera::{Effects, MAP_HALF};
 use crate::knobs::KnobsPlugin;
 
@@ -39,6 +40,7 @@ pub fn map(app: &mut App) {
         KnobsPlugin::<MapKnobs>::new("assets/config/map.ron").validated(MapKnobs::validate),
         KnobsPlugin::<LotKnobs>::new("assets/config/lot.ron").validated(LotKnobs::validate),
         KnobsPlugin::<HouseKnobs>::new("assets/config/house.ron").validated(HouseKnobs::validate),
+        KnobsPlugin::<WorksKnobs>::new("assets/config/works.ron").validated(WorksKnobs::validate),
     ))
     .add_plugins(crate::builder::map_plugin);
     let map = Map::new(app.world().resource::<MapKnobs>().clone());
@@ -49,7 +51,10 @@ pub fn map(app: &mut App) {
 /// O mesmo mapa com algumas Ruas prontas, para medir e comparar.
 pub fn streets(app: &mut App) {
     map(app);
-    let mut map = app.world_mut().resource_mut::<Map>();
+    draw_streets(&mut app.world_mut().resource_mut::<Map>());
+}
+
+fn draw_streets(map: &mut Map) {
     for points in [
         // Uma em S de ponta a ponta, duas que a cruzam ou encontram e um beco sem saída.
         &[
@@ -110,20 +115,34 @@ pub fn lots(app: &mut App) {
 pub fn village(app: &mut App) {
     streets(app);
     let knobs = app.world().resource::<LotKnobs>().clone();
-    let mut map = app.world_mut().resource_mut::<Map>();
+    let map = &mut *app.world_mut().resource_mut::<Map>();
+    fill_lots(map, &knobs, 22, &[]);
+}
+
+/// Pinta Lotes na beira das Ruas até haver `count`, do meio do mapa para fora. Com um caminho livre
+/// em `lane`, na beira dele e do meio dele para fora.
+fn fill_lots(map: &mut Map, knobs: &LotKnobs, count: usize, lane: &[u32]) {
     let grid = map.grid().clone();
-    let near = |c: u32| grid.center(c).length();
+    let middle = lane.get(lane.len() / 2).map(|&c| grid.center(c));
+    let near = |c: u32| grid.center(c).distance(middle.unwrap_or_default());
+    let beside = |c: u32| {
+        if lane.is_empty() {
+            map.is_street(c)
+        } else {
+            lane.contains(&c)
+        }
+    };
     let mut starts: Vec<u32> = (0..grid.cells.len() as u32)
-        .filter(|&c| !map.is_street(c))
+        .filter(|&c| !map.is_street(c) && !lane.contains(&c))
         .filter(|&c| {
             let mut around = grid.neighbors[c as usize].into_iter().flatten();
-            around.any(|n| map.is_street(n))
+            around.any(beside)
         })
         .collect();
     starts.sort_by(|&a, &b| near(a).total_cmp(&near(b)));
     for start in starts {
         let built = map.lots().len();
-        if built == 22 {
+        if built == count {
             break;
         }
         let size = [6, 4, 9, 5, 3, 12, 7, 2, 8, 5, 16][built % 11];
@@ -135,6 +154,7 @@ pub fn village(app: &mut App) {
                 .flat_map(|&c| grid.neighbors[c as usize])
                 .flatten()
                 .filter(|c| !map.is_street(*c) && map.lot_at(*c).is_none() && !cells.contains(c))
+                .filter(|c| !lane.contains(c))
                 .min_by(|&a, &b| {
                     let far = |c| grid.center(c).distance(grid.center(start));
                     far(a).total_cmp(&far(b))
@@ -145,12 +165,71 @@ pub fn village(app: &mut App) {
         cells.sort_unstable();
         if map.lot_at(start).is_none()
             && cells.len() == size
-            && map.lot_problem(&knobs, &cells).is_none()
+            && map.lot_problem(knobs, &cells).is_none()
         {
             let lot = built as u32;
             map.apply(Action::Build { lot, cells });
         }
     }
+}
+
+/// Um traçado que se repete sozinho, no lugar do jogador.
+#[derive(Resource)]
+pub struct Script {
+    cells: Vec<u32>,
+    /// Segundos desde que a cena ficou pronta.
+    clock: Option<f32>,
+}
+
+/// Arrastar, segurar e desistir, em segundos.
+const SCRIPT: [f32; 3] = [3.0, 1.0, 1.5];
+
+/// As mesmas Ruas e uma nova que se traça e se desfaz sozinha entre duas fileiras de casas: a
+/// medição da core-07.
+pub fn drag(app: &mut App) {
+    streets(app);
+    let knobs = app.world().resource::<LotKnobs>().clone();
+    let cells = lane(&mut app.world_mut().resource_mut::<Map>(), &knobs);
+    app.add_plugins(PreviewPlugin)
+        .insert_resource(Script { cells, clock: None })
+        .add_systems(Update, play.in_set(Drawing));
+}
+
+/// Pinta Lotes dos dois lados de um caminho livre, depois nas Ruas, e devolve as Células do caminho.
+fn lane(map: &mut Map, knobs: &LotKnobs) -> Vec<u32> {
+    let mut stroke = Stroke::default();
+    for point in [Vec2::new(-54.0, -50.0), Vec2::new(-6.0, -48.0)] {
+        stroke.extend(map.grid(), point);
+    }
+    fill_lots(map, knobs, 12, &stroke.cells);
+    fill_lots(map, knobs, 30, &[]);
+    stroke.cells
+}
+
+fn play(
+    time: Res<Time>,
+    ready: Res<SceneReady>,
+    mut script: ResMut<Script>,
+    mut builder: ResMut<Builder>,
+) {
+    let clock = match &mut script.clock {
+        Some(clock) => {
+            *clock += time.delta_secs();
+            *clock
+        }
+        clock => {
+            *clock = ready.0.then_some(0.0);
+            return;
+        }
+    };
+    let at = clock % SCRIPT.iter().sum::<f32>();
+    let cells = if at < SCRIPT[0] + SCRIPT[1] {
+        let count = (at / SCRIPT[0] * script.cells.len() as f32) as usize + 1;
+        script.cells[..count.min(script.cells.len())].to_vec()
+    } else {
+        vec![]
+    };
+    builder.set_if_neq(Builder::tracing(cells));
 }
 
 fn voxel_base(app: &mut App) {
@@ -213,17 +292,20 @@ pub fn light_keys(
 }
 
 /// Passa a câmera ao LOD e os números dos voxels ao relatório (o maior valor do trajeto).
+#[allow(clippy::too_many_arguments)]
 fn sync_voxels(
     camera: Single<&Transform, With<Camera3d>>,
     stats: Res<VoxelStats>,
     gi: Res<GiStats>,
     mut focus: ResMut<LodFocus>,
+    script: Option<Res<Script>>,
     mut ready: ResMut<SceneReady>,
     mut lines: ResMut<ReportLines>,
     mut peak: Local<VoxelStats>,
 ) {
     focus.0 = camera.translation;
-    ready.0 = stats.pending_chunks == 0;
+    // O roteiro nunca deixa a fila parada: uma vez pronta, a cena continua pronta.
+    ready.0 = stats.pending_chunks == 0 || script.is_some() && ready.0;
     if gi.is_changed() {
         let mib = gi.bytes as f64 / (1024.0 * 1024.0);
         lines.0.insert(
@@ -294,5 +376,84 @@ fn spawn_empty(
             MeshMaterial3d(material.clone()),
             Transform::from_xyz(x, size / 2.0, z),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arraial_map::Works;
+    use arraial_voxel::VoxelWorld;
+
+    use super::*;
+
+    #[test]
+    fn a_rua_do_roteiro_passa_por_dez_casas_sem_ser_recusada() {
+        let mut map = Map::new(MapKnobs::default());
+        draw_streets(&mut map);
+        let knobs = LotKnobs::default();
+        let cells = lane(&mut map, &knobs);
+        for end in 1..=cells.len() {
+            let outcome = map.preview(&knobs, Action::Draw(cells[..end].to_vec()));
+            assert_eq!(outcome.problem, None, "{end} Células");
+        }
+        let around = cells.iter().flat_map(|&c| map.grid().neighbors[c as usize]);
+        let mut lots: Vec<u32> = around.flatten().filter_map(|c| map.lot_at(c)).collect();
+        lots.sort_unstable();
+        lots.dedup();
+        assert!(lots.len() >= 10, "{} casas", lots.len());
+    }
+    /// O roteiro inteiro, com os sistemas do jogo menos a tela: a Rua e as casas mudam durante o
+    /// arraste, e desistir devolve a cidade de antes.
+    #[test]
+    fn a_cidade_muda_durante_o_arraste_e_volta_ao_desistir() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(16),
+            ))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<GizmoAsset>>()
+            .init_resource::<MapKnobs>()
+            .init_resource::<LotKnobs>()
+            .init_resource::<HouseKnobs>()
+            .init_resource::<WorksKnobs>()
+            .init_resource::<VoxelKnobs>()
+            .init_resource::<VoxelWorld>()
+            .init_resource::<LodFocus>()
+            .init_resource::<crate::camera::CameraState>()
+            .insert_resource(SceneReady(false))
+            .add_plugins((crate::builder::map_plugin, PreviewPlugin))
+            .add_systems(Update, play.in_set(Drawing));
+        let mut map = Map::new(MapKnobs::default());
+        draw_streets(&mut map);
+        let cells = lane(&mut map, &LotKnobs::default());
+        app.insert_resource(map.clone())
+            .insert_resource(Script { cells, clock: None });
+        let print = |app: &App| app.world().resource::<VoxelWorld>().fingerprint();
+        app.update();
+        let before = print(&app);
+
+        app.world_mut().resource_mut::<SceneReady>().0 = true;
+        let clock = |app: &App| app.world().resource::<Script>().clock.unwrap_or(0.0);
+        while clock(&app) < SCRIPT[0] + SCRIPT[1] - 0.1 {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_ne!(print(&app), before);
+        assert_eq!(*app.world().resource::<Map>(), map, "nada foi confirmado");
+        // Para o roteiro logo depois de ele desistir e espera a cidade voltar.
+        while clock(&app) < SCRIPT[0] + SCRIPT[1] + 0.1 {
+            app.update();
+        }
+        app.world_mut().resource_mut::<Script>().cells.clear();
+        for _ in 0..3000 {
+            app.update();
+            if app.world().resource::<Works>().idle() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(print(&app), before);
     }
 }

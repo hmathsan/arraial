@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mesher::{MATERIAL_SLOTS, VOXEL, fuse};
 use crate::scene::MAP;
-use crate::{VoxelKnobs, VoxelMaterial, VoxelMaterialHandle, VoxelWorld};
+use crate::{LodFocus, VoxelKnobs, VoxelMaterial, VoxelMaterialHandle, VoxelWorld};
 
 /// Região coberta, em voxels: o mapa inteiro, do subsolo a 12,4 m de altura.
 /// ponytail: caixa densa e fixa; as colinas da core-04 podem pedir mais altura.
@@ -290,7 +290,7 @@ impl GiGrid {
         let n = self.chunk_size;
         let cell = self.cell;
         let fused = ComputeTaskPool::get_or_init(default).scope(|scope| {
-            for part in changed.chunks(32) {
+            for part in changed.chunks(2) {
                 scope.spawn(async move {
                     part.iter()
                         .map(|&chunk| {
@@ -485,6 +485,7 @@ fn update_gi(
     knobs: Res<GiKnobs>,
     voxel_knobs: Res<VoxelKnobs>,
     switch: Res<GiSwitch>,
+    focus: Res<LodFocus>,
     sun: Query<(&DirectionalLight, &GlobalTransform)>,
     uploads: Res<Uploads>,
     handle: Res<VoxelMaterialHandle>,
@@ -531,7 +532,17 @@ fn update_gi(
 
     if !world.changed.is_empty() {
         render.settled = -HOLD_CYCLES;
-        let changed: Vec<IVec3> = std::mem::take(&mut world.changed).into_iter().collect();
+        // Uma mudança grande se espalha por vários quadros. Na mesma ordem e no mesmo ritmo das
+        // malhas: nenhuma aparece antes da luz dela. Só o começo é de uma vez.
+        let budget = if reset {
+            usize::MAX
+        } else {
+            voxel_knobs.sanitized().remesh_per_frame as usize
+        };
+        let changed = world.nearest(&world.changed, focus.0, budget);
+        for coord in &changed {
+            world.changed.remove(coord);
+        }
         let changes = grid.apply(&world, &changed);
         for &(lo, hi) in &changes.boxes {
             queue.push(Upload::Texture {

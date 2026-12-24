@@ -147,9 +147,8 @@ fn alterar_uma_casa_refaz_so_os_pedacos_que_ela_toca() {
         .map(|(&c, k)| (c, k.voxels.clone()))
         .collect();
     app.insert_resource(world);
-    app.world_mut()
-        .resource_mut::<VoxelKnobs>()
-        .remesh_per_frame = 4096;
+    let mut knobs = app.world_mut().resource_mut::<VoxelKnobs>();
+    (knobs.remesh_per_frame, knobs.remesh_ms) = (4096, f32::MAX);
     drain(&mut app);
     let meshed = entities(&app);
 
@@ -295,11 +294,13 @@ fn knobs_ruins_nao_quebram() {
         lod_distances: [f32::NAN, -1.0],
         hysteresis: f32::INFINITY,
         remesh_per_frame: 0,
+        remesh_ms: f32::NAN,
         materials: Vec::new(),
     }
     .sanitized();
     assert_eq!(bad.chunk_size, 8);
     assert_eq!(bad.remesh_per_frame, 1);
+    assert!(bad.remesh_ms.is_finite());
     assert!(bad.lod_distances[1] >= bad.lod_distances[0]);
     VoxelExtension::new(&bad);
     let big = VoxelKnobs {
@@ -386,9 +387,8 @@ fn mudar_knobs_com_o_jogo_aberto_tem_efeito() {
     let mut world = VoxelWorld::new(N as u32);
     scene.generate(&mut world);
     app.insert_resource(scene).insert_resource(world);
-    app.world_mut()
-        .resource_mut::<VoxelKnobs>()
-        .remesh_per_frame = 4096;
+    let mut knobs = app.world_mut().resource_mut::<VoxelKnobs>();
+    (knobs.remesh_per_frame, knobs.remesh_ms) = (4096, f32::MAX);
     drain(&mut app);
     let old = entities(&app);
 

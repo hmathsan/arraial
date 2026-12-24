@@ -6,7 +6,7 @@ use std::fmt;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::Map;
+use crate::{Action, Map};
 
 /// Arestas viradas a até 45 graus de uma direção contam como o mesmo lado do Lote.
 const SAME_SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -102,13 +102,37 @@ pub struct Facade {
     pub direction: Vec2,
 }
 
-/// Por que um Lote não pode ser confirmado.
+/// Por que uma mudança não pode ser confirmada.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Problem {
     Split,
-    Small { cells: usize, min: usize },
-    Large { cells: usize, max: usize },
-    Steep { rise: f32, max: f32 },
+    Small {
+        cells: usize,
+        min: usize,
+    },
+    Large {
+        cells: usize,
+        max: usize,
+    },
+    Steep {
+        rise: f32,
+        max: f32,
+    },
+    /// A Rua passaria por cima de um Lote.
+    Occupied,
+    /// Uma Rua ao lado mudaria tanto o chão que um Lote pronto ficaria inclinado demais.
+    Tilted {
+        rise: f32,
+        max: f32,
+    },
+}
+
+/// O que uma ação faria: o mapa com ela e, se não puder ser confirmada, o motivo e os Lotes em que
+/// ele está. O mapa continua o de antes se nem a prévia for possível.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub map: Map,
+    pub problem: Option<(Problem, Vec<u32>)>,
 }
 
 /// Sem acentos: a fonte padrão do Bevy não os tem.
@@ -126,6 +150,13 @@ impl fmt::Display for Problem {
                 write!(
                     f,
                     "Inclinado demais: {rise:.1} m, o limite vai a {max:.1} m"
+                )
+            }
+            Self::Occupied => write!(f, "Ha um Lote no caminho: remova ou reduza ele antes"),
+            Self::Tilted { rise, max } => {
+                write!(
+                    f,
+                    "Inclinaria demais um Lote: {rise:.1} m, o limite vai a {max:.1} m"
                 )
             }
         }
@@ -234,6 +265,40 @@ impl Map {
         } else {
             None
         }
+    }
+
+    /// Experimenta uma ação sem mudar este mapa. A prévia e a confirmação usam a mesma conta.
+    pub fn preview(&self, knobs: &LotKnobs, action: Action) -> Outcome {
+        let problem = match &action {
+            Action::Build { lot, cells } => self.lot_problem(knobs, cells).map(|p| (p, vec![*lot])),
+            Action::Draw(cells) => {
+                let mut lots: Vec<u32> = cells.iter().filter_map(|&c| self.lot_at(c)).collect();
+                lots.sort_unstable();
+                lots.dedup();
+                (!lots.is_empty()).then_some((Problem::Occupied, lots))
+            }
+            Action::Erase(_) | Action::Vary(_) => None,
+        };
+        let street = matches!(action, Action::Draw(_) | Action::Erase(_));
+        let mut map = self.clone();
+        map.apply(action);
+        let problem = problem.or_else(|| {
+            // Um Lote que já não cabia nos limites, porque os knobs mudaram, não trava as Ruas.
+            let tilted = |lot: &Lot| match map.lot_problem(knobs, &lot.cells)? {
+                Problem::Steep { rise, max } => {
+                    let before = self.lot_problem(knobs, &lot.cells);
+                    before.is_none().then_some(Problem::Tilted { rise, max })
+                }
+                _ => None,
+            };
+            let lots = self.lots.iter().filter(|_| street);
+            let bad: Vec<(Problem, u32)> = lots
+                .filter_map(|(&id, lot)| Some((tilted(lot)?, id)))
+                .collect();
+            let first = bad.first()?.0;
+            Some((first, bad.into_iter().map(|b| b.1).collect()))
+        });
+        Outcome { map, problem }
     }
 
     /// O lado de `cells` com mais metros encostados em Ruas, se tocar alguma. Cada aresta olha na

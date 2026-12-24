@@ -41,6 +41,8 @@ const WARMUP_SECS: f32 = 5.0;
 const WARMUP_FRAMES: u32 = 120;
 const COLLECT_SECS: f32 = 20.0;
 const READY_TIMEOUT_SECS: f32 = 25.0;
+/// Nenhum quadro deve passar disto enquanto a cidade se ajusta (core-07).
+const CPU_LIMIT_MS: f64 = 8.0;
 const FRAME_GPU: &str = "render/frame/elapsed_gpu";
 
 pub fn configure_window(window: &mut Window) {
@@ -440,6 +442,12 @@ fn report(
         }
         None => "sem amostras".into(),
     };
+    // Um pico isolado some na mediana e no p95, mas o jogador o vê.
+    let peaks = |samples: &[f64]| {
+        let most = samples.iter().copied().fold(0.0, f64::max);
+        let over = samples.iter().filter(|&&ms| ms > CPU_LIMIT_MS).count();
+        format!("máximo {most:.3} ms, {over} quadros acima de {CPU_LIMIT_MS} ms")
+    };
     let frame = run.gpu.get(FRAME_GPU).map_or(&[][..], Vec::as_slice);
     let mut invalid = run.invalid.clone();
     if frame.is_empty() {
@@ -473,6 +481,7 @@ fn report(
          quadros: {} em {COLLECT_SECS} s\n\
          gpu_frame: {}\n\
          cpu_total (main + render): {}\n\
+         cpu_picos: {}\n\
          cpu_main: {}\n\
          cpu_render: {}\n\
          intervalo_entre_quadros: {}\n",
@@ -495,6 +504,7 @@ fn report(
         run.interval.len(),
         stats(frame),
         stats(&total),
+        peaks(&total),
         stats(&cpu.main),
         stats(&cpu.render),
         stats(&run.interval),

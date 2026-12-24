@@ -1,0 +1,7 @@
+// Knobs da core-07 (readaptação). Recarregado com o jogo aberto.
+(
+    rise_seconds: 0.7,         // quanto uma casa leva para se montar de baixo para cima
+    steps_per_second: 20.0,    // degraus da montagem: cada um acrescenta uma fiada de voxels
+    houses_per_frame: 1,       // quantas casas prontas começam a subir em cada quadro
+    budget_ms: 1.5,            // tempo por quadro para reescrever o chão e as casas
+)

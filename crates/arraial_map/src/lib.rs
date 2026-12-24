@@ -13,6 +13,9 @@ mod prop;
 mod raster;
 #[cfg(test)]
 mod tests;
+mod works;
+#[cfg(test)]
+mod works_tests;
 
 use std::collections::BTreeMap;
 
@@ -23,9 +26,10 @@ use serde::{Deserialize, Serialize};
 
 pub use grid::{AREA, Grid, HALF, MIN_WIDTH, Stroke};
 pub use house::{House, HouseKnobs, Opening, OpeningKind, Placed, Town};
-pub use lot::{Building, Era, Facade, Lot, LotKnobs, Problem};
+pub use lot::{Building, Era, Facade, Lot, LotKnobs, Outcome, Problem};
 pub use prop::{PROPS, Prop};
 use raster::Raster;
+pub use works::{Works, WorksKnobs};
 
 const GRASS: u8 = 1;
 const STREET: u8 = 3;
@@ -170,6 +174,30 @@ struct Verge {
 /// Tudo de que depende a aparência de uma Célula além do relevo natural.
 type Look = Option<(Option<Shape>, [Vec2; 4], [f32; 4])>;
 
+/// As áreas em que o chão de dois mapas de mesmo relevo é diferente.
+fn changed(old: &[Look], new: &[Look]) -> Vec<Area> {
+    old.iter()
+        .zip(new)
+        .filter(|(old, new)| old != new)
+        .flat_map(|(old, new)| [old, new].into_iter().flatten())
+        .map(|(_, corners, _)| columns(corners))
+        .collect()
+}
+
+/// As colunas de uma pilha de pedaços de lado `n`.
+fn tile_raster([x, z]: [i32; 2], n: i32) -> Raster {
+    let min = IVec2::new(x, z) * n;
+    Raster::new(min, min + n)
+}
+
+/// As pilhas de pedaços de lado `n` que uma área toca, dentro do mapa.
+fn tiles_in((lo, hi): Area, n: i32) -> impl Iterator<Item = [i32; 2]> {
+    let map = IVec2::splat(MAP);
+    let lo = lo.max(-map).div_euclid(IVec2::splat(n));
+    let hi = (hi.min(map) - 1).div_euclid(IVec2::splat(n));
+    (lo.y..=hi.y).flat_map(move |z| (lo.x..=hi.x).map(move |x| [x, z]))
+}
+
 impl Map {
     pub fn new(knobs: MapKnobs) -> Self {
         let grid = Grid::new(knobs.seed, knobs.cell_size, knobs.irregularity);
@@ -226,6 +254,10 @@ impl Map {
                 }
                 return Vec::new();
             }
+            // A Rua não toma Células de um Lote: ele precisa sair antes.
+            Action::Draw(cells) if cells.iter().any(|&c| self.lot_at(c).is_some()) => {
+                return Vec::new();
+            }
             Action::Draw(cells) | Action::Erase(cells) => {
                 cells.retain(|&c| self.lot_of.get(c as usize) == Some(&None));
             }
@@ -234,7 +266,7 @@ impl Map {
         if cells.iter().all(|&c| self.is_street(c) == draw) {
             return Vec::new();
         }
-        let before: Vec<Look> = self.looks();
+        let before = self.looks();
         if draw {
             // Uma Rua pronta também é algo construído.
             let fixed: Vec<bool> = self
@@ -257,15 +289,7 @@ impl Map {
         self.level_streets();
         self.actions.push(action);
 
-        let mut areas = Vec::new();
-        for (old, new) in before.iter().zip(&self.looks()) {
-            if old != new {
-                for (_, corners, _) in [old, new].into_iter().flatten() {
-                    areas.push(columns(corners));
-                }
-            }
-        }
-        areas
+        changed(&before, &self.looks())
     }
 
     fn looks(&self) -> Vec<Look> {
@@ -638,21 +662,16 @@ impl Map {
     /// mudam são refeitos.
     pub fn voxelize(&self, town: &Town, world: &mut VoxelWorld, areas: &[Area]) {
         let n = world.chunk_size();
-        let map = IVec2::splat(MAP);
-        let mut tiles: Vec<[i32; 2]> = areas
-            .iter()
-            .flat_map(|&(lo, hi)| {
-                let lo = lo.max(-map).div_euclid(IVec2::splat(n));
-                let hi = (hi.min(map) - 1).div_euclid(IVec2::splat(n));
-                (lo.y..=hi.y).flat_map(move |z| (lo.x..=hi.x).map(move |x| [x, z]))
-            })
-            .collect();
+        let mut tiles: Vec<[i32; 2]> = areas.iter().flat_map(|&a| tiles_in(a, n)).collect();
         tiles.sort_unstable();
         tiles.dedup();
         let old: &VoxelWorld = world;
         let built = ComputeTaskPool::get_or_init(default).scope(|scope| {
-            for &[tx, tz] in &tiles {
-                scope.spawn(async move { self.tile(town, old, IVec2::new(tx, tz)) });
+            for &tile in &tiles {
+                scope.spawn(async move {
+                    let ground = self.columns(tile_raster(tile, n));
+                    self.tile(town, old, tile, &ground, (i32::MIN, i32::MAX))
+                });
             }
         });
         for (coord, voxels) in built.into_iter().flatten() {
@@ -660,35 +679,36 @@ impl Map {
         }
     }
 
-    /// Os pedaços de uma pilha que mudaram em relação a `old`.
-    fn tile(&self, town: &Town, old: &VoxelWorld, tile: IVec2) -> Vec<(IVec3, Vec<u8>)> {
+    /// Os pedaços de uma pilha que mudaram em relação a `old`, entre as alturas `span`. `ground` é
+    /// o chão dela, de [`Map::columns`].
+    fn tile(
+        &self,
+        town: &Town,
+        old: &VoxelWorld,
+        [tx, tz]: [i32; 2],
+        ground: &[(i32, u8)],
+        span: (i32, i32),
+    ) -> Vec<(IVec3, Vec<u8>)> {
         let n = old.chunk_size();
-        let raster = Raster::new(tile * n, (tile + 1) * n);
-        let columns = self.columns(raster);
-        let houses: Vec<&House> = town
-            .houses()
-            .map(|(_, house)| house)
-            .filter(|house| {
-                let (lo, hi) = house.area();
-                lo.cmplt(raster.min + n).all() && hi.cmpgt(raster.min).all()
-            })
-            .collect();
+        let raster = tile_raster([tx, tz], n);
+        let houses = town.within((raster.min, raster.min + n));
         let inside =
             |p: IVec2| p.cmpge(IVec2::splat(-MAP)).all() && p.cmplt(IVec2::splat(MAP)).all();
         // As camadas acima do relevo só existem onde há, ou havia, uma casa.
-        let ground = (TOP - 1).div_euclid(n);
-        let top = houses.iter().map(|h| h.top).max().unwrap_or(0).max(TOP);
+        let terrain = (TOP - 1).div_euclid(n);
+        let top = houses.iter().map(|h| h.0.top).max().unwrap_or(0);
         let layers =
             (GROUND_BOTTOM.div_euclid(n)..=(house::CEILING - 1).div_euclid(n)).filter(|&ty| {
-                ty <= ground
+                ty <= terrain
                     || ty <= (top - 1).div_euclid(n)
-                    || old.contains(IVec3::new(tile.x, ty, tile.y))
+                    || old.contains(IVec3::new(tx, ty, tz))
             });
         layers
+            .filter(|ty| ty * n < span.1 && (ty + 1) * n > span.0)
             .map(|ty| {
                 let base = ty * n;
                 let mut voxels = vec![0; (n * n * n) as usize];
-                for (i, &(top, material)) in columns.iter().enumerate() {
+                for (i, &(top, material)) in ground.iter().enumerate() {
                     let p = raster.point(i);
                     if !inside(p) {
                         continue;
@@ -700,9 +720,11 @@ impl Map {
                     }
                     // Primeiro o que é sólido em todas as casas, depois os beirais no que sobrou.
                     for soft in [false, true] {
-                        let runs = houses.iter().flat_map(|house| house.column(p));
-                        for run in runs.filter(|run| run.soft == soft) {
-                            for y in run.bottom.max(base)..run.top.min(base + n) {
+                        let runs = houses.iter().flat_map(|&(house, from, to)| {
+                            house.column(p).iter().map(move |run| (run, from, to))
+                        });
+                        for (run, from, to) in runs.filter(|part| part.0.soft == soft) {
+                            for y in run.bottom.max(base).max(from)..run.top.min(base + n).min(to) {
                                 let voxel = &mut voxels[slot(y)];
                                 if !soft || *voxel == 0 {
                                     *voxel = run.material;
@@ -711,7 +733,7 @@ impl Map {
                         }
                     }
                 }
-                (IVec3::new(tile.x, ty, tile.y), voxels)
+                (IVec3::new(tx, ty, tz), voxels)
             })
             // Descartar aqui o que não mudou poupa a thread principal.
             .filter(|(coord, voxels)| !old.matches(*coord, voxels))
