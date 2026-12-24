@@ -36,10 +36,10 @@ Gerar a primeira Construção 100% procedural: uma casa térrea luso-brasileira 
 - ✅ **Primeiro gerador:** casa térrea caiada com telha de barro, e a Época como parâmetro (the user, 2026-12-23).
 - ✅ **Casas geminadas** podem surgir entre Lotes vizinhos (the user, 2026-12-23).
 - ✅ **Props fixos** giram de 90 em 90 graus; portas, janelas e molduras são geradas (the user, 2026-12-23).
-- ⚠️ **Posição no Lote:** casa alinhada à Rua, sem recuo, com o Quintal nos fundos, como nas vilas coloniais.
-- ⚠️ **Quando geminar:** automático, se as duas Fachadas olham para a mesma Rua e as casas chegam à divisa. A alternativa é o player decidir em cada Lote.
-- ⚠️ **Quem faz os props:** eu crio os modelos no formato `.vox`, com voxels de 10 cm, e o usuário revisa. Assim eles podem ser editados no MagicaVoxel. Vale também para os lampiões da core-09.
-- ⚠️ **Controle do player sobre o resultado:** um botão "outra versão" troca a seed do Lote. Escolher cor, telhado ou portas à mão fica para o game design.
+- ✅ **Posição no Lote:** casa alinhada à Rua, sem recuo, com o Quintal nos fundos, como nas vilas coloniais (the user, 2026-12-24).
+- ✅ **Quando geminar:** automático, se as duas Fachadas olham para a mesma Rua e as casas chegam à divisa. A alternativa é o player decidir em cada Lote (the user, 2026-12-24).
+- ✅ **Quem faz os props:** eu crio os modelos no formato `.vox`, com voxels de 10 cm, e o usuário revisa. Assim eles podem ser editados no MagicaVoxel. Vale também para os lampiões da core-09 (the user, 2026-12-24).
+- ✅ **Controle do player sobre o resultado:** um botão "outra versão" troca a seed do Lote. Escolher cor, telhado ou portas à mão fica para o game design (the user, 2026-12-24).
 
 ## Acceptance criteria
 
@@ -52,3 +52,34 @@ Gerar a primeira Construção 100% procedural: uma casa térrea luso-brasileira 
 **Playtest**
 - Um conjunto de umas 20 casas em Lotes diferentes parece uma vila, sem repetição evidente e sem casas quebradas.
 - O estilo é reconhecível como colonial brasileiro.
+
+## Result
+**2026-12-24: construída, falta o playtest e a medição de GPU no computador do usuário.** O gerador fica em `crates/arraial_map/src/house.rs`, as máscaras de colunas em `raster.rs`, os props em `prop.rs` e `assets/props`, e os knobs em `assets/config/house.ron`.
+
+**Ver:** `cargo run --release -- --scene village` abre 22 casas em Lotes variados. `cargo run --release` abre o mapa vazio.
+- Confirmar um Lote já constrói a casa. Com a ferramenta de Lote, **V** sorteia outra versão da casa sob o cursor.
+- O contorno dos Lotes só aparece durante a construção.
+
+**Verificado**
+- 5.694 casas em 100 mapas aleatórios, conferidas pelos voxels que chegam ao mundo: toda porta chega ao piso por degraus de 10 cm, todo vão está inteiro, reto e livre em frente, o telhado cobre toda a planta, nada sai do Lote além do beiral, nenhum prop é cortado e todo Quintal murado tem entrada. O teste comum usa 16 mapas; o de 100 roda com `cargo test -p arraial_map cem_mapas -- --ignored`.
+- Nenhum vão olha para outra casa a menos de 60 cm, o que inclui a parede dividida. 1.679 casas são geminadas.
+- A mesma descrição dá o mesmo hash, refeita de uma vez ou ação por ação, e remover tudo devolve o terreno.
+- **Tempo de geração:** mediana de 24 ms por casa, p95 de 63 ms e máximo de 176 ms, em um Xeon de 2,8 GHz na nuvem, com `opt-level = 3`. Não foi medido no Ryzen.
+- **Não verificado:** a janela do jogo, a tecla V, o custo de GPU e a luz indireta com as casas. O ambiente não tem placa de vídeo; as imagens da vila vieram de um desenho simples dos mesmos voxels.
+
+**Como funciona**
+- São duas etapas: a planta divide o Lote entre casa e Quintal, e a casa sobe a partir dela e das plantas vizinhas. `Town` guarda as duas e só refaz os Lotes cuja descrição mudou. Por isso a Fachada já acompanha uma Rua nova, o que adianta parte da core-07.
+- O telhado sobe com a distância até a borda da planta. Serve para qualquer contorno, e casas geminadas dividem o mesmo telhado.
+- A seed da casa vem da ação que criou o Lote, não do número dele. Isso resolve o limite anotado na core-05.
+
+**Escolhas que a spec não definia**
+- **Janelas em parede diagonal:** o trecho da janela também é endireitado, até 90 cm (`max_jog`). Sem isso, só casas alinhadas aos eixos teriam janelas.
+- **Degraus da porta** ficam dentro do vão, no máximo 5, porque a casa não tem recuo. Em terreno mais íngreme, o fundo da casa fica parcialmente enterrado.
+- **O interior é maciço,** como na cena da core-02. Por isso não há knob de espessura da parede.
+- **Casa não geminada** recua 1 m da divisa, se continuar habitável.
+- **Além dos props pedidos,** há lenha, poço, árvores e chão batido junto à casa.
+- Um Quintal cercado por vizinhos, sem porta possível, ganha um portão para um deles.
+
+**Limites conhecidos**
+- Confirmar um Lote refaz a casa e as vizinhas no mesmo quadro, então pode haver uma travada. Dividir em vários quadros é da core-07.
+- Os `.vox` entram na compilação: editar um deles no MagicaVoxel pede compilar de novo. O índice da cor é o material de `voxel.ron`.

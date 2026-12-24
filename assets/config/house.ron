@@ -1,0 +1,23 @@
+// Knobs da core-06 (casa térrea caiada), em metros. Recarregado com o jogo aberto.
+// Mudar um deles refaz todas as casas.
+(
+    wall_height: 3.0,          // do piso ao beiral
+    roof_slope: 0.5,           // subida do telhado, em metros por metro
+    overhang: 0.5,             // beiral
+    area: (45.0, 110.0),       // área construída (m²): cada casa sorteia a dela neste intervalo
+    depth: (4.5, 11.0),        // profundidade: Lote estreito dá casa comprida para o fundo
+    door: (1.3, 2.3),          // largura e altura, com a moldura
+    window: (1.1, 1.3),
+    sill: 0.9,                 // do piso ao vão da janela
+    spacing: 2.3,              // entre os centros de dois vãos
+    max_jog: 0.9,              // quanto a parede em diagonal pode ser endireitada para caber um vão
+    // (material de voxel.ron, peso no sorteio) das molduras
+    trims: [(10, 4.0), (11, 2.0), (12, 2.0), (13, 2.0)],
+    twin_chance: 0.6,          // chance de dividir a parede com o vizinho da mesma Rua
+    side_gap: 1.0,             // recuo da divisa quando não divide
+    yard_wall: 1.8,            // altura do muro
+    fence: 1.1,                // altura da cerca
+    fence_chance: 0.35,        // chance de cerca no lugar do muro
+    props: 0.8,                // a cada 10 m² de Quintal
+    trees: 0.2,
+)
