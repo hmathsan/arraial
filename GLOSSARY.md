@@ -26,9 +26,9 @@ _Evitar_: quadro, frame
 Um **Voxel** da superfície da água que a correnteza carrega.
 _Evitar_: partícula, gota
 
-**Pose** (`Pose`):
-Um dos formatos prontos de uma planta, entre os quais ela alterna conforme o vento.
-_Evitar_: animação, quadro
+**Folha** (`Leaf`):
+Um **Voxel** solto da copa, que o vento move sozinho para uma casa vizinha.
+_Evitar_: tufo, partícula
 
 ## Construir
 

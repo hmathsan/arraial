@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Protótipo descartável: voxels em movimento</title>
-<meta name="claude:search" content="Protótipo em 3D de uma maquete de voxels com rio, cachoeira, casas coloniais, árvores e grama. A água corre e as plantas balançam em saltos de um cubo por tick, no estilo de pixel art e de Falling Sand. Dá para girar a câmera, mudar os ticks por segundo e o vento, pausar e andar um tick por vez.">
+<meta name="claude:search" content="Protótipo em 3D de uma maquete de voxels com rio, cachoeira, casas coloniais, árvores e grama. A água corre e as plantas se movem em saltos de um cubo por tick, folha por folha, no estilo de pixel art e de Falling Sand. Dá para girar a câmera, mudar os ticks por segundo, a velocidade e o vento, pausar e andar um tick por vez.">
 <style>
 :root{color-scheme:dark}
 html,body{margin:0;height:100%;overflow:hidden;font:14px/1.4 system-ui,sans-serif;background:#a9c4d6;color:#fff}
@@ -15,7 +15,8 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 </style></head><body>
 <canvas id="c" aria-label="Maquete em voxels com rio, árvores e grama"></canvas>
 <details id="ui" open><summary>Voxels em movimento</summary>
-<label>Ticks por segundo: <b id="tv"></b><input id="tps" type="range" min="2" max="30" value="10"></label>
+<label>Ticks por segundo: <b id="tv"></b><input id="tps" type="range" min="2" max="30" value="15"></label>
+<label>Velocidade: <b id="sv"></b><input id="vel" type="range" min="0.1" max="1" step="0.05" value="0.5"></label>
 <label>Vento: <b id="wv"></b><input id="wind" type="range" min="0" max="2" step="0.1" value="1.2"></label>
 <div class="row"><button id="pause">Pausar</button><button id="step">Andar 1 tick</button></div>
 <p id="info"></p></details>
@@ -83,26 +84,28 @@ for(const i of cells){const x=i%N,g=(a,b)=>((wet[i+a]?phi[i+a]:phi[i])-(wet[i+b]
  speed[i]=depth[i]<3?.5:depth[i]<6?.75:1;
  if(x>2&&x<N-8&&(x>=FALL&&x<FALL+4||(top[i+1]===STONE&&!wet[i+1])||(top[i+3]===STONE&&!wet[i+3])))emit.push(i)}
 const grain=new Uint8Array(N*N),next8=[1,N+1,1-N,N,-N,-1,N-1,-N-1];
-let tick=0,moved=0;
+// Cada grão guarda a sua vez de andar: a cada tick só uma parte deles salta, e o rio corre devagar sem travar em bloco.
+const turn=new Uint8Array(N*N);let tick=0,moved=0,vel=.5,run=0,fall=0,air=0;
 function river(){moved=0;
  for(const i of cells){const g=grain[i];if(!g)continue;const x=i%N;
   if(x>=N-1){grain[i]=0;continue}
-  if(g===FOAM&&hash(i,tick,1)<.03){grain[i]=0;continue}
-  const s=speed[i];if(tick*s%1>=s)continue;
-  const fx=flow[2*i],fz=flow[2*i+1],ax=Math.abs(fx),az=Math.abs(fz),r=Math.round(8*Math.min(ax,az)/Math.max(ax,az))/8,side=tick*r%1<r,sx=Math.sign(fx),sz=Math.sign(fz)*N;
+  if(g===FOAM&&hash(i,tick,1)<.03*vel){grain[i]=0;continue}
+  const s=speed[i]*vel;if((tick*s+turn[i]/8)%1>=s)continue;
+  const fx=flow[2*i],fz=flow[2*i+1],ax=Math.abs(fx),az=Math.abs(fz),r=Math.round(8*Math.min(ax,az)/Math.max(ax,az))/8,side=(ax>=az?x:i/N|0)*r%1<r,sx=Math.sign(fx),sz=Math.sign(fz)*N;
   let j=i+(ax>=az?sx+(side?sz:0):sz+(side?sx:0));
+  if(grain[j]&&hash(i,tick,6)<.6)continue;
   if(!wet[j]||grain[j]){j=-1;let best=phi[i];for(const o of next8){const k=i+o;if(wet[k]&&!grain[k]&&phi[k]<best){best=phi[k];j=k}}if(j<0)continue}
-  grain[j]=g;grain[i]=0;moved++}
- for(let z=0;z<N;z++){const i=N*z+(tick&1);if(wet[i]&&!grain[i]){const a=noise(z*.22,tick*.055,11),b=noise(z*.3+50,tick*.09,12);grain[i]=a>.72?LIGHT:a<.24?DEEP:b>.78?CREST:0}}
- for(const i of emit)if(hash(i,tick,2)<(i%N<FALL+4&&i%N>=FALL?.08:.05))grain[i]=FOAM}
+  grain[j]=g;turn[j]=turn[i];grain[i]=0;moved++}
+ for(let z=0;z<N;z++){const i=N*z;if(wet[i]&&!grain[i]){const a=noise(z*.22,run*.055,11),b=noise(z*.3+50,run*.09,12);grain[i]=a>.72?LIGHT:a<.24?DEEP:b>.78?CREST:0;turn[i]=hash(z,tick,13)*8|0}}
+ for(const i of emit)if(hash(i,tick,2)<vel*(i%N<FALL+4&&i%N>=FALL?.08:.05)){grain[i]=FOAM;turn[i]=hash(i,tick,14)*8|0}}
 const water=new Faces(1e5);
 function meshWater(){water.n=0;const up=i=>level(i%N)-1+(grain[i]===CREST||grain[i]===FOAM&&hash(i,tick>>2,5)<.25?1:0);
  for(const i of cells){const x=i%N,z=i/N|0,y=up(i),g=grain[i],m=g||(depth[i]>5?MID:depth[i]>2?SHALLOW:SHALLOW+1);water.add(x,y,z,2,m,32);
   for(const d of[0,1,4,5]){const a=x+DIR[d][0],b=z+DIR[d][2];if(a<0||b<0||a>=N||b>=N){for(let h=H[i]+1;h<=y;h++)water.add(x,h,z,d,h===y?m:MID,32);continue}
-   const j=a+N*b,o=wet[j]?up(j):H[j];for(let h=o+1;h<=y;h++){let c=m;if(y-o>2){const q=hash(z>>1,(h+tick)>>1,9);c=q<.42?FOAM:q<.7?LIGHT:CREST}water.add(x,h,z,d,c,32)}}}}
+   const j=a+N*b,o=wet[j]?up(j):H[j];for(let h=o+1;h<=y;h++){let c=m;if(y-o>2){const q=hash(z>>1,(h+(fall|0))>>1,9);c=q<.42?FOAM:q<.7?LIGHT:CREST}water.add(x,h,z,d,c,32)}}}}
 
 // --- Vento: campo que atravessa o mapa e é lido em degraus inteiros (0, 1 ou 2) ---
-let wind=1.2;const gust=(x,z)=>{const p=x*.9+z*.45-tick*4;return wind*(.25+1.5*smooth(.42,.8,noise(p/70,(z-x*.5)/90,21)))*(.8+.4*noise(p/13,z/17,22))};
+let wind=1.2;const gust=(x,z)=>{const p=x*.9+z*.45-air;return wind*(.25+1.5*smooth(.42,.8,noise(p/70,(z-x*.5)/90,21)))*(.8+.4*noise(p/13,z/17,22))};
 
 // --- Grama: cada tufo tem até 3 voxels; o vento empurra a ponta 0, 1 ou 2 casas ---
 const tufts=[];for(let z=2;z<N-2;z++)for(let x=2;x<N-4;x++){const i=x+N*z;if((top[i]===1||top[i]===2)&&!built[i]&&hash(x,z,31)<.03+.24*smooth(.45,.8,noise(x/22,z/22,33)))tufts.push({x,z,y:H[i]+1,h:1+(hash(x,z,32)*3|0),s:0,b:shade(x,1,z)})}
@@ -110,18 +113,31 @@ const grass=new Faces(3e5);
 function meshGrass(){grass.n=0;for(const t of tufts){const want=clamp(Math.floor(gust(t.x,t.z)+.35*(t.b/63)),0,2);t.s+=Math.sign(want-t.s);
  for(let j=0;j<t.h;j++)grass.cube(t.x+Math.min(j,t.s),t.y+j,t.z,t.s&&j===t.h-1?BLADE_LIT:j===0?GRASS:BLADE,t.b,j&&t.s)}}
 
-// --- Árvores: poses prontas (3 forças x 8 fases); cada tufo de folhas anda inteiro, em casas do grid ---
-const PH=8,offset=(i,s,p)=>[Math.round(s*(.5+.5*Math.sin(2*Math.PI*(p/PH+i*.17)))),s===2&&Math.sin(2*Math.PI*(p/PH+i*.17+.2))>.6&&i%2?-1:0];
-function treePoses(kind){const blobs=[];for(let i=0;i<7;i++){const a=i*1.05+kind,R=i?9+3*hash(i,kind,5):0,cy=i?26+hash(i,kind,3)*13:39,r=(i?9.5:11)+hash(i,kind,4)*3.5,L=[];
-  for(let z=-16;z<=16;z++)for(let y=-16;y<=16;y++)for(let x=-16;x<=16;x++)if(Math.hypot(x,y*1.1,z)<r*(.8+.32*hash(x>>1,y>>1,(z>>1)+i*40)))L.push([Math.round(Math.cos(a)*R)+x,Math.round(cy)+y,Math.round(Math.sin(a)*R)+z]);blobs.push(L)}
- const poses=[];for(let s=0;s<3;s++)for(let p=0;p<PH;p++){const S=70,vol=new Uint16Array(S*S*S),put=(x,y,z,v)=>{vol[x+35+S*(y+S*(z+35))]=v},f=new Faces(9000);
-  for(let y=0;y<30;y++)for(let z=-2;z<2;z++)for(let x=-2;x<2;x++)if(Math.hypot(x+.5,z+.5)<(y<4?2.3:1.7))put(x,y,z,WOOD<<6|shade(x,y,z));
-  blobs.forEach((L,i)=>{const[ox,oy]=offset(i,s,p);for(const[x,y,z]of L)put(x+ox,y+oy,z,(i%2?LEAF:LEAF+1)<<6|shade(x,y,z))});
-  for(let z=1;z<S-1;z++)for(let y=0;y<S-1;y++)for(let x=1;x<S-1;x++){const v=vol[x+S*(y+S*z)];if(!v)continue;for(let d=0;d<6;d++){const D=DIR[d];if(y+D[1]>=0&&!vol[x+D[0]+S*(y+D[1]+S*(z+D[2]))])f.add(x-35,y,z-35,d,v>>6,v&63)}}
-  poses.push(f)}return poses}
+// --- Árvores: cada voxel solto da copa é uma folha, com a própria vez de saltar para uma casa vazia ao lado ---
+// Os galhos e o miolo da copa ficam parados. As poses são prontas: parada, e 3 forças de vento x 16 fases.
+const PH=16,POSES=1+3*PH,SHARE=[0,.3,.55,.85],pose=(s,p)=>s?1+(s-1)*PH+p:0,S=76,at=(x,y,z)=>x+38+S*(y+S*(z+38));
+const out=(l,s,p)=>l.r<SHARE[s]&&(p/PH+l.w)%1<.42; // a folha está fora do lugar nesta pose?
+function treePoses(kind){const vol=new Uint16Array(S*S*S),leaf=(x,y,z)=>{const n=hash(x,y,z*3+kind);return(n<.34?LEAF:n<.86?LEAF+1:BLADE)<<6|shade(x,y,z)};
+ const line=(a,b,r)=>{const n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2])*2);for(let k=0;k<=n;k++){const c=a.map((v,i)=>v+(b[i]-v)*k/n),q=r*(1-.45*k/n);
+  for(let z=-3;z<=3;z++)for(let y=-1;y<=1;y++)for(let x=-3;x<=3;x++)if(Math.hypot(x,y,z)<q){const X=Math.round(c[0])+x,Y=Math.round(c[1])+y,Z=Math.round(c[2])+z;if(Y>=0)vol[at(X,Y,Z)]=WOOD<<6|shade(X,Y,Z)}}};
+ const fork=[hash(kind,1,50)*4-2,19+hash(kind,2,50)*4,hash(kind,3,50)*4-2],clumps=[[0,43,0,7]];line([0,0,0],fork,2.6);
+ for(let i=0;i<17;i++){const a=i*2.4+kind,R=6+15*((i+hash(i,kind,51))/17),y=45-R*.8+9*(hash(i,kind,52)-.5),c=[Math.cos(a)*R,y,Math.sin(a)*R];clumps.push([...c,3.6+2.8*hash(i,kind,53)]);if(i%2===0)line(fork,c,1.7)}
+ line(fork,[0,40,0],1.8);
+ const rim=[];for(let z=-32;z<=32;z++)for(let y=14;y<=56;y++)for(let x=-32;x<=32;x++){let d=9;for(const[a,b,c,r]of clumps)d=Math.min(d,Math.hypot(x-a,(y-b)*1.25,z-c)-r);
+  if(d<-1.2){if(!vol[at(x,y,z)])vol[at(x,y,z)]=leaf(x,y,z)}else if(d<2.1&&hash(x,y,z*7+kind)<.62-.2*d)rim.push([x,y,z])}
+ for(const[x,y,z]of rim)if(!vol[at(x,y,z)])vol[at(x,y,z)]=leaf(x,y,z);
+ // O vento sopra para +X: a folha salta a favor dele, para baixo ou para o lado, só para uma casa que ninguém usa.
+ const taken=new Set(),leaves=[];for(const[x,y,z]of rim){const from=at(x,y,z),h=hash(x,z,y+60),side=h<.5?[0,0,1]:[0,0,-1];if(vol[from]>>6===WOOD)continue;
+  for(const o of h<.55?[[1,0,0],[0,-1,0],side]:h<.8?[[0,-1,0],[1,0,0],side]:[side,[1,0,0],[0,-1,0]]){const to=at(x+o[0],y+o[1],z+o[2]);if(vol[to]||taken.has(to))continue;taken.add(to);
+   leaves.push({from,to,r:hash(x,y,z+90),w:1-(((x*.9+z*.45-y*.3)/34+.3*hash(z,y,x+91))%1+1)%1});break}}
+ const poses=[];for(let k=0;k<POSES;k++){const s=k?1+((k-1)/PH|0):0,p=k?(k-1)%PH:0,v=vol.slice(),f=new Faces(30000);
+  for(const l of leaves)if(out(l,s,p)){v[l.from]=0;v[l.to]=vol[l.from]}
+  const step=[1,-1,S,-S,S*S,-S*S];for(let i=S*S;i<v.length-S*S;i++){const c=v[i];if(!c)continue;const x=i%S,y=(i/S|0)%S,z=i/(S*S)|0;for(let d=0;d<6;d++)if(!(d===3&&y===0)&&!v[i+step[d]])f.add(x-38,y,z-38,d,c>>6,c&63)}
+  f.a=f.a.slice(0,f.n*4);poses.push(f)}
+ return{poses,leaves}}
 const KINDS=[1,2,3].map(treePoses);
-const trees=[[22,60,0],[62,40,1],[100,62,2],[150,45,0],[180,88,1],[288,92,2],[300,30,0],[30,292,1],[112,288,2],[206,270,0],[262,232,1],[296,286,2],[240,296,0],[14,200,2]].map(([x,z,k])=>({x,z,k,y:H[x+N*z]+1,s:0,p:hash(x,z,41)*PH|0}));
-function sway(){if(tick&1)return;for(const t of trees){const want=clamp(Math.round(gust(t.x,t.z)),wind>0?1:0,2);if(want!==t.s)t.s+=Math.sign(want-t.s);else t.p=(t.p+1)%PH}}
+const trees=[[22,60,0],[62,40,1],[100,62,2],[150,45,0],[180,88,1],[288,92,2],[300,30,0],[30,292,1],[112,288,2],[206,270,0],[262,232,1],[296,286,2],[240,296,0],[14,200,2]].map(([x,z,k])=>({x,z,k,y:H[x+N*z]+1,s:0,p:0,q:hash(x,z,41)*PH}));
+function sway(){for(const t of trees){const want=clamp(Math.ceil(gust(t.x,t.z)*1.5),0,3);if(tick%4===0)t.s+=Math.sign(want-t.s);t.q=(t.q+vel)%PH;t.p=t.q|0}}
 
 // --- WebGL2 ---
 const cv=$('#c'),gl=cv.getContext('webgl2',{antialias:true,preserveDrawingBuffer:Q.has('stop')});
@@ -143,7 +159,7 @@ function initGL(){const prog=(v,f)=>{const p=gl.createProgram();for(const[t,s]of
  const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,tex,0);gl.drawBuffers([gl.NONE]);
  const pal=new Float32Array(78);PAL.forEach((c,i)=>{for(let k=0;k<3;k++)pal[i*3+k]=Math.pow((c>>(16-8*k)&255)/255,2.2)});
  const buf=f=>{const vao=gl.createVertexArray(),b=gl.createBuffer();gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(0);gl.vertexAttribIPointer(0,4,gl.SHORT,0,0);gl.vertexAttribDivisor(0,1);const o={vao,b,n:0,up(){gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,f.a.subarray(0,f.n*4),gl.DYNAMIC_DRAW);o.n=f.n}};o.up();return o};
- G={main:[main,uni(main)],dep:[dep,uni(dep)],fb,pal,still:buf(still),water:buf(water),grass:buf(grass),kinds:KINDS.map(k=>k.map(buf))};gl.enable(gl.DEPTH_TEST)}
+ G={main:[main,uni(main)],dep:[dep,uni(dep)],fb,pal,still:buf(still),water:buf(water),grass:buf(grass),kinds:KINDS.map(k=>k.poses.map(buf))};gl.enable(gl.DEPTH_TEST)}
 const mul=(a,b)=>{const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o};
 const norm=v=>{const l=Math.hypot(...v);return v.map(a=>a/l)},cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const look=(e,t)=>{const z=norm(e.map((v,i)=>v-t[i])),x=norm(cross([0,1,0],z)),y=cross(z,x);return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,e),-dot(y,e),-dot(z,e),1])};
@@ -156,14 +172,14 @@ function draw(){const dpr=Math.min(devicePixelRatio||1,2),w=cv.clientWidth*dpr|0
  for(const pass of[0,1]){const[p,u]=pass?G.main:G.dep;gl.useProgram(p);gl.bindFramebuffer(gl.FRAMEBUFFER,pass?null:G.fb);gl.viewport(0,0,pass?w:2048,pass?h:2048);gl.clearColor(.62,.75,.83,1);gl.clear(pass?gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT:gl.DEPTH_BUFFER_BIT);
   gl.uniformMatrix4fv(u.vp,false,pass?VP:SM);if(pass){gl.uniformMatrix4fv(u.sm,false,SM);gl.uniform3fv(u.sun,SUN)}gl.uniform3fv(u.pal,G.pal);gl.uniform3f(u.at,0,0,0);
   const put=o=>{gl.bindVertexArray(o.vao);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,o.n)};put(G.still);put(G.water);put(G.grass);
-  for(const t of trees){gl.uniform3f(u.at,t.x,t.y,t.z);put(G.kinds[t.k][t.s*PH+t.p])}}}
+  for(const t of trees){gl.uniform3f(u.at,t.x,t.y,t.z);put(G.kinds[t.k][pose(t.s,t.p)])}}}
 
 // --- Relógio: a câmera é livre; o mundo só muda no tick ---
 let paused=false,last=0,acc=0,cost=0;
-function advance(render=true){const a=performance.now();tick++;river();sway();if(render){meshWater();meshGrass();if(G){G.water.up();G.grass.up()}}cost+=(performance.now()-a-cost)*.1}
+function advance(render=true){const a=performance.now();tick++;run+=vel;fall+=Math.min(1,vel*1.4);air+=4*vel;river();sway();if(render){meshWater();meshGrass();if(G){G.water.up();G.grass.up()}}cost+=(performance.now()-a-cost)*.1}
 for(let i=0;i<900;i++)advance(false);cost=0;for(let i=0;i<3;i++)meshGrass();meshWater();
-const label=()=>{$('#tv').textContent=$('#tps').value;$('#wv').textContent=(+$('#wind').value).toLocaleString('pt-BR');wind=+$('#wind').value;$('#pause').textContent=paused?'Continuar':'Pausar'};
-const info=()=>{$('#info').textContent=`Água a ${(+$('#tps').value/10).toLocaleString('pt-BR')} m/s no meio do rio. ${moved.toLocaleString('pt-BR')} voxels de água andaram no último tick. Arraste para girar, use a roda ou dois dedos para aproximar.`};
+const label=()=>{$('#tv').textContent=$('#tps').value;$('#wv').textContent=(+$('#wind').value).toLocaleString('pt-BR');wind=+$('#wind').value;vel=+$('#vel').value;$('#sv').textContent=Math.round(vel*100)+'%';$('#pause').textContent=paused?'Continuar':'Pausar'};
+const info=()=>{$('#info').textContent=`Água a ${(+$('#tps').value/10*vel).toLocaleString('pt-BR',{maximumFractionDigits:2})} m/s no meio do rio. ${moved.toLocaleString('pt-BR')} voxels de água andaram no último tick. Arraste para girar, use a roda ou dois dedos para aproximar.`};
 $('#ui').addEventListener('input',()=>{label();info()});$('#pause').onclick=()=>{paused=!paused;label()};$('#step').onclick=()=>{paused=true;label();advance();info()};
 const ptr=new Map();let pinch=0;cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);pinch=0};cv.onpointerup=cv.onpointercancel=e=>{ptr.delete(e.pointerId);pinch=0};
 const zoom=k=>{cam.dist=clamp(cam.dist*k,60,900)};
@@ -172,7 +188,7 @@ cv.onpointermove=e=>{const p=ptr.get(e.pointerId);if(!p)return;const dx=e.client
 cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))},{passive:false});
 if(innerWidth<600)$('#ui').open=false;label();info();if(gl)initGL();
 function loop(t){const step=1000/+$('#tps').value;acc=Math.min(acc+(t-last),step*3);last=t;if(paused)acc=0;let n=0;while(acc>=step&&n++<2){acc-=step;advance();if(tick%5===0)info()}if(G)draw();requestAnimationFrame(loop)}
-window.proto={advance,draw,cam,grain,wet,cells,tufts,trees,offset,PH,H,level,get stats(){return{tick,moved,cost,cells:cells.length,still:still.n,water:water.n,grass:grass.n,tufts:tufts.length,tree:KINDS.map(k=>k[0].n)}}};
+window.proto={advance,draw,cam,grain,wet,cells,tufts,trees,KINDS,out,PH,H,level,get stats(){return{tick,moved,cost,cells:cells.length,still:still.n,water:water.n,grass:grass.n,tufts:tufts.length,tree:KINDS.map(k=>[k.leaves.length,k.poses[0].n,k.poses[POSES-1].n])}}};
 if(!Q.has('stop'))requestAnimationFrame(t=>{last=t;loop(t)});
 })();
 </script></body></html>
