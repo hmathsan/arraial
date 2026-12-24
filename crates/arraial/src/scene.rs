@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use arraial_map::{Action, LotKnobs, Map, MapKnobs, Stroke};
+use arraial_map::{Action, HouseKnobs, LotKnobs, Map, MapKnobs, Stroke};
 use arraial_voxel::{
     GiKnobs, GiStats, GiSwitch, LodFocus, VoxelKnobs, VoxelPlugin, VoxelStats, setup_test_scene,
 };
@@ -32,12 +32,13 @@ pub fn voxels(app: &mut App) {
     app.add_systems(Startup, setup_test_scene);
 }
 
-/// Mapa da core-04 e da core-05, sem nada construído.
+/// Mapa da core-04 à core-06, sem nada construído.
 pub fn map(app: &mut App) {
     voxel_base(app);
     app.add_plugins((
         KnobsPlugin::<MapKnobs>::new("assets/config/map.ron").validated(MapKnobs::validate),
         KnobsPlugin::<LotKnobs>::new("assets/config/lot.ron").validated(LotKnobs::validate),
+        KnobsPlugin::<HouseKnobs>::new("assets/config/house.ron").validated(HouseKnobs::validate),
     ))
     .add_plugins(crate::builder::map_plugin);
     let map = Map::new(app.world().resource::<MapKnobs>().clone());
@@ -100,6 +101,53 @@ pub fn lots(app: &mut App) {
             stroke.extend(map.grid(), Vec2::new(x, z));
         }
         if let Some((lot, cells)) = map.painted(&stroke.cells) {
+            map.apply(Action::Build { lot, cells });
+        }
+    }
+}
+
+/// As mesmas Ruas com cerca de 20 casas em Lotes de tamanhos e formas variados (core-06).
+pub fn village(app: &mut App) {
+    streets(app);
+    let knobs = app.world().resource::<LotKnobs>().clone();
+    let mut map = app.world_mut().resource_mut::<Map>();
+    let grid = map.grid().clone();
+    let near = |c: u32| grid.center(c).length();
+    let mut starts: Vec<u32> = (0..grid.cells.len() as u32)
+        .filter(|&c| !map.is_street(c))
+        .filter(|&c| {
+            let mut around = grid.neighbors[c as usize].into_iter().flatten();
+            around.any(|n| map.is_street(n))
+        })
+        .collect();
+    starts.sort_by(|&a, &b| near(a).total_cmp(&near(b)));
+    for start in starts {
+        let built = map.lots().len();
+        if built == 22 {
+            break;
+        }
+        let size = [6, 4, 9, 5, 3, 12, 7, 2, 8, 5, 16][built % 11];
+        // Cresce em volta da primeira Célula, sempre pela mais próxima dela.
+        let mut cells = vec![start];
+        while cells.len() < size {
+            let next = cells
+                .iter()
+                .flat_map(|&c| grid.neighbors[c as usize])
+                .flatten()
+                .filter(|c| !map.is_street(*c) && map.lot_at(*c).is_none() && !cells.contains(c))
+                .min_by(|&a, &b| {
+                    let far = |c| grid.center(c).distance(grid.center(start));
+                    far(a).total_cmp(&far(b))
+                });
+            let Some(next) = next else { break };
+            cells.push(next);
+        }
+        cells.sort_unstable();
+        if map.lot_at(start).is_none()
+            && cells.len() == size
+            && map.lot_problem(&knobs, &cells).is_none()
+        {
+            let lot = built as u32;
             map.apply(Action::Build { lot, cells });
         }
     }

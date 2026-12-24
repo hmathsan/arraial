@@ -1,11 +1,16 @@
-//! O mapa: relevo, Malha e Ruas (core-04) e Lotes (core-05).
+//! O mapa: relevo, Malha e Ruas (core-04), Lotes (core-05) e as casas deles (core-06).
 //!
 //! A verdade é a descrição: os knobs (com a seed) e a lista ordenada de ações (ADR 0001). Os voxels
 //! saem dela por [`Map::voxelize`]. Este crate não conhece câmera, entrada nem render.
 
 mod grid;
+mod house;
+#[cfg(test)]
+mod house_tests;
 mod lot;
 mod noise;
+mod prop;
+mod raster;
 #[cfg(test)]
 mod tests;
 
@@ -17,11 +22,22 @@ use bevy::tasks::ComputeTaskPool;
 use serde::{Deserialize, Serialize};
 
 pub use grid::{AREA, Grid, HALF, MIN_WIDTH, Stroke};
-pub use lot::{Building, Facade, Lot, LotKnobs, Problem};
+pub use house::{House, HouseKnobs, Opening, OpeningKind, Placed, Town};
+pub use lot::{Building, Era, Facade, Lot, LotKnobs, Problem};
+pub use prop::{PROPS, Prop};
+use raster::Raster;
 
 const GRASS: u8 = 1;
 const STREET: u8 = 3;
+const GRAVEL: u8 = 4;
 const EARTH: u8 = 5;
+const LIMEWASH: u8 = 6;
+const TILE: u8 = 7;
+const TILE_DARK: u8 = 8;
+const GLASS: u8 = 9;
+const WOOD: u8 = 14;
+const LEAF: u8 = 15;
+const STONE: u8 = 17;
 /// Teto do relevo, em voxels: os pedaços até aqui são sempre refeitos juntos.
 const TOP: i32 = (MAX_HILL / VOXEL) as i32;
 /// A cópia da luz indireta cobre 12,4 m: sobra espaço para uma casa térrea no topo.
@@ -106,12 +122,16 @@ pub enum Action {
         lot: u32,
         cells: Vec<u32>,
     },
+    /// Sorteia outra versão da Construção de um Lote.
+    Vary(u32),
 }
 
 impl Action {
     pub fn cells(&self) -> &[u32] {
-        let (Self::Draw(cells) | Self::Erase(cells) | Self::Build { cells, .. }) = self;
-        cells
+        match self {
+            Self::Draw(cells) | Self::Erase(cells) | Self::Build { cells, .. } => cells,
+            Self::Vary(_) => &[],
+        }
     }
 }
 
@@ -138,6 +158,13 @@ struct Shape {
     tracks: Vec<[Vec2; 2]>,
     /// Cantos cercados só por Ruas: em um largo não sobra grama no meio.
     full: [bool; 4],
+}
+
+/// O que sobra de uma Célula de Rua para os Lotes encostados nela.
+struct Verge {
+    shape: Shape,
+    /// Arestas que dão para um Lote.
+    edges: Vec<(Vec2, Vec2, u32)>,
 }
 
 /// Tudo de que depende a aparência de uma Célula além do relevo natural.
@@ -182,12 +209,19 @@ impl Map {
         self.street[cell as usize]
     }
 
-    /// Aplica uma ação e devolve as áreas cujos voxels mudaram.
+    /// Aplica uma ação e devolve as áreas em que o chão mudou. As das casas vêm de [`Town::update`].
     pub fn apply(&mut self, mut action: Action) -> Vec<Area> {
         let draw = matches!(action, Action::Draw(_));
         match &mut action {
             Action::Build { lot, cells } => {
                 if self.set_lot(*lot, cells) {
+                    self.actions.push(action);
+                }
+                return Vec::new();
+            }
+            Action::Vary(lot) => {
+                if let Some(lot) = self.lots.get_mut(lot) {
+                    lot.seed = noise::scramble(lot.seed, 1);
                     self.actions.push(action);
                 }
                 return Vec::new();
@@ -351,6 +385,115 @@ impl Map {
                 .any(|&[a, b]| grid::segment_distance(p, a, b) < half)
     }
 
+    /// Distância do meio da Rua até onde um Lote pode chegar: a terra batida e uma beira de grama.
+    fn curb(&self) -> f32 {
+        self.knobs.street_width / 2.0 + RAGGED * 0.8
+    }
+
+    fn verge(&self, cell: u32) -> Option<Verge> {
+        let corners = self.grid.corners(cell);
+        let edges: Vec<_> = (0..4)
+            .filter_map(|k| {
+                let lot = self.lot_at(self.grid.neighbors[cell as usize][k]?)?;
+                Some((corners[k], corners[(k + 1) % 4], lot))
+            })
+            .collect();
+        let shape = self.shape(cell).filter(|_| !edges.is_empty())?;
+        Some(Verge { shape, edges })
+    }
+
+    /// O Lote que ocupa um ponto da beira de uma Célula de Rua: o mais próximo do mesmo lado dela.
+    /// Sem isso, um canto da Célula que a Rua não usa ficaria vazio e sem dono.
+    fn verge_owner(&self, verge: &Verge, cell: u32, p: Vec2) -> Option<u32> {
+        let tracks = &verge.shape.tracks;
+        let to_track = |p: Vec2| {
+            let far = tracks.iter().map(|&[a, b]| grid::segment_distance(p, a, b));
+            far.fold(f32::MAX, f32::min)
+        };
+        // Além do meio-fio só há terra batida nos cantos cheios de um largo.
+        let square = || {
+            verge.shape.full.contains(&true)
+                && self.is_track(&verge.shape, self.grid.uv(cell, p), p)
+        };
+        if to_track(p) <= self.curb() || square() {
+            return None;
+        }
+        let nearest = |&(a, b, lot): &(Vec2, Vec2, u32)| {
+            let t = (p - a).dot(b - a) / a.distance_squared(b);
+            (a.lerp(b, t.clamp(0.0, 1.0)), lot)
+        };
+        verge
+            .edges
+            .iter()
+            .map(nearest)
+            // Do outro lado da Rua não vale.
+            .filter(|&(q, _)| (1..8).all(|i| to_track(p.lerp(q, i as f32 / 8.0)) > 0.4))
+            .min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p)))
+            .map(|(_, lot)| lot)
+    }
+
+    /// Cantos de Célula de Rua cercados pelo mesmo Lote, que os ocupa: `(Rua, canto, ponto)`, onde
+    /// `ponto` é a posição na Célula da Rua até onde o Lote chega.
+    pub fn filled_corners(&self, lot: u32) -> Vec<(u32, usize, Vec2)> {
+        let Some(cells) = self.lots.get(&lot).map(|l| &l.cells) else {
+            return vec![];
+        };
+        let mut streets: Vec<u32> = cells
+            .iter()
+            .flat_map(|&c| self.grid.neighbors[c as usize])
+            .flatten()
+            .filter(|&c| self.is_street(c))
+            .collect();
+        streets.sort_unstable();
+        streets.dedup();
+        let units = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+        let mut filled = Vec::new();
+        for street in streets {
+            let around = self.grid.neighbors[street as usize];
+            let mine = |k: usize| around[k % 4].is_some_and(|n| self.lot_at(n) == Some(lot));
+            let Some(verge) = self.verge(street) else {
+                continue;
+            };
+            for k in (0..4).filter(|&k| mine(k) && mine(k + 3)) {
+                let at = |t: f32| units[k].lerp(units[(k + 2) % 4], t);
+                let corners = self.grid.corners(street);
+                // Do canto para o meio, enquanto o chão for do Lote.
+                let reach = (1..=40)
+                    .map(|i| i as f32 / 40.0)
+                    .take_while(|&t| {
+                        let uv = at(t);
+                        let [a, b, c, d] = corners;
+                        let p = a.lerp(b, uv.x).lerp(d.lerp(c, uv.x), uv.y);
+                        self.verge_owner(&verge, street, p) == Some(lot)
+                    })
+                    .last();
+                filled.extend(reach.map(|t| (street, k, at(t))));
+            }
+        }
+        filled
+    }
+
+    /// O Lote de cada coluna, dadas as Células delas.
+    fn owners(&self, raster: Raster, cells: &[Option<u32>]) -> Vec<Option<u32>> {
+        let mut near = vec![false; self.street.len()];
+        for &cell in cells.iter().flatten() {
+            near[cell as usize] = self.is_street(cell);
+        }
+        let verges: Vec<Option<Verge>> = (0..)
+            .zip(near)
+            .map(|(cell, near)| near.then(|| self.verge(cell)).flatten())
+            .collect();
+        let owner = |(i, cell): (usize, &Option<u32>)| {
+            let cell = (*cell)?;
+            if !self.is_street(cell) {
+                return self.lot_at(cell);
+            }
+            let p = (raster.point(i).as_vec2() + 0.5) * VOXEL;
+            self.verge_owner(verges[cell as usize].as_ref()?, cell, p)
+        };
+        cells.iter().enumerate().map(owner).collect()
+    }
+
     /// Altura do chão em um ponto da Célula, em metros. `uv` como em [`Grid::uv`].
     pub fn height_in(&self, cell: u32, uv: Vec2, p: Vec2) -> f32 {
         let corners = self.grid.cells[cell as usize].map(|v| v as usize);
@@ -426,13 +569,32 @@ impl Map {
         None
     }
 
-    /// Topo (exclusivo) e material de cada coluna de um quadrado de `n` por `n` colunas.
-    fn columns(&self, min: IVec2, n: i32) -> Vec<(i32, u8)> {
-        let mut out = vec![None; (n * n) as usize];
+    /// A Célula de cada coluna; `None` fora da Malha.
+    fn cells_in(&self, raster: Raster) -> Vec<Option<u32>> {
+        let mut out = vec![None; raster.len()];
+        for c in 0..self.grid.cells.len() as u32 {
+            let (lo, hi) = columns(&self.grid.corners(c));
+            let (lo, hi) = (lo.max(raster.min), hi.min(raster.min + raster.size));
+            for z in lo.y..hi.y {
+                for x in lo.x..hi.x {
+                    let i = raster.index(IVec2::new(x, z)).unwrap();
+                    let p = (Vec2::new(x as f32, z as f32) + 0.5) * VOXEL;
+                    if out[i].is_none() && self.grid.contains(c, p) {
+                        out[i] = Some(c);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Topo (exclusivo) e material de cada coluna do chão.
+    fn columns(&self, raster: Raster) -> Vec<(i32, u8)> {
+        let mut out = vec![None; raster.len()];
         for c in 0..self.grid.cells.len() as u32 {
             let corners = self.grid.corners(c);
             let (lo, hi) = columns(&corners);
-            let (lo, hi) = (lo.max(min), hi.min(min + n));
+            let (lo, hi) = (lo.max(raster.min), hi.min(raster.min + raster.size));
             if lo.cmpge(hi).any() {
                 continue;
             }
@@ -444,7 +606,7 @@ impl Map {
                     .all(|&v| self.lift[v as usize] == 0.0);
             for z in lo.y..hi.y {
                 for x in lo.x..hi.x {
-                    let slot = &mut out[((x - min.x) + n * (z - min.y)) as usize];
+                    let slot = &mut out[raster.index(IVec2::new(x, z)).unwrap()];
                     let p = (Vec2::new(x as f32, z as f32) + 0.5) * VOXEL;
                     if slot.is_some() || !self.grid.contains(c, p) {
                         continue;
@@ -465,16 +627,16 @@ impl Map {
             .map(|(i, column)| {
                 column.unwrap_or_else(|| {
                     // Arredondamento bem em cima de um canto da Malha.
-                    let i = i as i32;
-                    let p = (min + IVec2::new(i % n, i / n)).as_vec2() + 0.5;
+                    let p = raster.point(i).as_vec2() + 0.5;
                     ((self.natural(p * VOXEL) / VOXEL).round() as i32, GRASS)
                 })
             })
             .collect()
     }
 
-    /// Escreve no mundo as colunas de `areas`; só os pedaços que mudam são refeitos.
-    pub fn voxelize(&self, world: &mut VoxelWorld, areas: &[Area]) {
+    /// Escreve no mundo as colunas de `areas`, com o chão e as casas de `town`; só os pedaços que
+    /// mudam são refeitos.
+    pub fn voxelize(&self, town: &Town, world: &mut VoxelWorld, areas: &[Area]) {
         let n = world.chunk_size();
         let map = IVec2::splat(MAP);
         let mut tiles: Vec<[i32; 2]> = areas
@@ -487,35 +649,10 @@ impl Map {
             .collect();
         tiles.sort_unstable();
         tiles.dedup();
-        let layers = GROUND_BOTTOM.div_euclid(n)..=(TOP - 1).div_euclid(n);
         let old: &VoxelWorld = world;
         let built = ComputeTaskPool::get_or_init(default).scope(|scope| {
             for &[tx, tz] in &tiles {
-                let layers = layers.clone();
-                scope.spawn(async move {
-                    let min = IVec2::new(tx, tz) * n;
-                    let columns = self.columns(min, n);
-                    layers
-                        .map(|ty| {
-                            let mut voxels = vec![0; (n * n * n) as usize];
-                            for (i, &(top, material)) in columns.iter().enumerate() {
-                                let (x, z) = (i as i32 % n, i as i32 / n);
-                                let column = min + IVec2::new(x, z);
-                                if column.cmplt(-map).any() || column.cmpge(map).any() {
-                                    continue;
-                                }
-                                let base = ty * n;
-                                for y in GROUND_BOTTOM.max(base)..top.min(base + n) {
-                                    voxels[(x + n * (y - base + n * z)) as usize] =
-                                        if y == top - 1 { material } else { EARTH };
-                                }
-                            }
-                            (IVec3::new(tx, ty, tz), voxels)
-                        })
-                        // Descartar aqui o que não mudou poupa a thread principal.
-                        .filter(|(coord, voxels)| !old.matches(*coord, voxels))
-                        .collect::<Vec<_>>()
-                });
+                scope.spawn(async move { self.tile(town, old, IVec2::new(tx, tz)) });
             }
         });
         for (coord, voxels) in built.into_iter().flatten() {
@@ -523,9 +660,67 @@ impl Map {
         }
     }
 
+    /// Os pedaços de uma pilha que mudaram em relação a `old`.
+    fn tile(&self, town: &Town, old: &VoxelWorld, tile: IVec2) -> Vec<(IVec3, Vec<u8>)> {
+        let n = old.chunk_size();
+        let raster = Raster::new(tile * n, (tile + 1) * n);
+        let columns = self.columns(raster);
+        let houses: Vec<&House> = town
+            .houses()
+            .map(|(_, house)| house)
+            .filter(|house| {
+                let (lo, hi) = house.area();
+                lo.cmplt(raster.min + n).all() && hi.cmpgt(raster.min).all()
+            })
+            .collect();
+        let inside =
+            |p: IVec2| p.cmpge(IVec2::splat(-MAP)).all() && p.cmplt(IVec2::splat(MAP)).all();
+        // As camadas acima do relevo só existem onde há, ou havia, uma casa.
+        let ground = (TOP - 1).div_euclid(n);
+        let top = houses.iter().map(|h| h.top).max().unwrap_or(0).max(TOP);
+        let layers =
+            (GROUND_BOTTOM.div_euclid(n)..=(house::CEILING - 1).div_euclid(n)).filter(|&ty| {
+                ty <= ground
+                    || ty <= (top - 1).div_euclid(n)
+                    || old.contains(IVec3::new(tile.x, ty, tile.y))
+            });
+        layers
+            .map(|ty| {
+                let base = ty * n;
+                let mut voxels = vec![0; (n * n * n) as usize];
+                for (i, &(top, material)) in columns.iter().enumerate() {
+                    let p = raster.point(i);
+                    if !inside(p) {
+                        continue;
+                    }
+                    let l = p - raster.min;
+                    let slot = |y: i32| (l.x + n * (y - base + n * l.y)) as usize;
+                    for y in GROUND_BOTTOM.max(base)..top.min(base + n) {
+                        voxels[slot(y)] = if y == top - 1 { material } else { EARTH };
+                    }
+                    // Primeiro o que é sólido em todas as casas, depois os beirais no que sobrou.
+                    for soft in [false, true] {
+                        let runs = houses.iter().flat_map(|house| house.column(p));
+                        for run in runs.filter(|run| run.soft == soft) {
+                            for y in run.bottom.max(base)..run.top.min(base + n) {
+                                let voxel = &mut voxels[slot(y)];
+                                if !soft || *voxel == 0 {
+                                    *voxel = run.material;
+                                }
+                            }
+                        }
+                    }
+                }
+                (IVec3::new(tile.x, ty, tile.y), voxels)
+            })
+            // Descartar aqui o que não mudou poupa a thread principal.
+            .filter(|(coord, voxels)| !old.matches(*coord, voxels))
+            .collect()
+    }
+
     /// Escreve o mapa inteiro no mundo.
-    pub fn voxelize_all(&self, world: &mut VoxelWorld) {
-        self.voxelize(world, &[(IVec2::splat(-MAP), IVec2::splat(MAP))]);
+    pub fn voxelize_all(&self, town: &Town, world: &mut VoxelWorld) {
+        self.voxelize(town, world, &[(IVec2::splat(-MAP), IVec2::splat(MAP))]);
     }
 }
 

@@ -10,6 +10,11 @@ fn mix(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// Uma seed nova a partir de outra.
+pub(crate) fn scramble(seed: u32, step: u32) -> u32 {
+    (mix(u64::from(seed) << 32 | u64::from(step)) >> 32) as u32
+}
+
 pub(crate) struct Rng(u64);
 
 impl Rng {

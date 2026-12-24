@@ -70,10 +70,17 @@ impl LotKnobs {
 }
 
 /// O tipo da Construção de um Lote. No core só existe a casa térrea, feita na core-06.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Building {
     #[default]
     House,
+}
+
+/// O período que decide materiais e formas de uma Construção. No core só existe um.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Era {
+    #[default]
+    Colonial,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +88,9 @@ pub struct Lot {
     /// Em ordem crescente, ligadas por arestas.
     pub cells: Vec<u32>,
     pub building: Building,
+    pub era: Era,
+    /// Decide tudo que é sorteado na Construção. Acompanha o Lote quando ele é editado.
+    pub seed: u32,
 }
 
 /// O lado de um Lote voltado para a Rua. Sai do mapa a cada vez: nunca é guardado.
@@ -154,9 +164,16 @@ impl Map {
         if cells.is_empty() {
             self.lots.remove(&lot);
         } else {
-            let building = self.lots.get(&lot).map_or_default(|l| l.building);
-            let cells = cells.clone();
-            self.lots.insert(lot, Lot { cells, building });
+            // O número de um Lote removido volta a ser usado; o da ação, nunca.
+            let created = self.actions.len() as u32;
+            let seed = crate::noise::scramble(self.knobs.seed, created);
+            let entry = self.lots.entry(lot).or_insert(Lot {
+                cells: vec![],
+                building: Building::default(),
+                era: Era::default(),
+                seed,
+            });
+            entry.cells = cells.clone();
         }
         true
     }

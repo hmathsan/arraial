@@ -225,6 +225,20 @@ impl VoxelWorld {
         *self = Self::new(chunk_size);
     }
 
+    /// Verdadeiro se o pedaço existe; fora deles tudo é vazio.
+    pub fn contains(&self, coord: IVec3) -> bool {
+        self.chunks.contains_key(&coord)
+    }
+
+    /// Material de um voxel; 0 se vazio.
+    pub fn get(&self, p: IVec3) -> u8 {
+        let n = self.chunk_size;
+        let l = p.rem_euclid(IVec3::splat(n));
+        self.chunks
+            .get(&p.div_euclid(IVec3::splat(n)))
+            .map_or(0, |c| c.voxels[(l.x + n * (l.y + n * l.z)) as usize])
+    }
+
     /// Verdadeiro se o pedaço já tem exatamente estes voxels.
     pub fn matches(&self, coord: IVec3, voxels: &[u8]) -> bool {
         match self.chunks.get(&coord) {

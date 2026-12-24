@@ -1,9 +1,10 @@
 //! Construir no mapa: mostrar a Malha, traçar e apagar Ruas (core-04), pintar Lotes (core-05).
 //!
 //! Controles: B liga e desliga a construção e Tab troca entre Rua e Lote. Arrastar com o botão
-//! esquerdo traça ou pinta; com Shift, apaga; Delete remove o Lote sob o cursor; Esc cancela.
+//! esquerdo traça ou pinta; com Shift, apaga; Delete remove o Lote sob o cursor e V sorteia outra versão
+//! da casa dele; Esc cancela.
 
-use arraial_map::{Action, LotKnobs, Map, MapKnobs, Problem, Stroke};
+use arraial_map::{Action, HouseKnobs, LotKnobs, Map, MapKnobs, Problem, Stroke, Town};
 use arraial_voxel::{VoxelKnobs, VoxelWorld};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -23,7 +24,7 @@ const ARROW: f32 = 2.2;
 
 /// O que o mapa precisa em qualquer modo, inclusive na medição.
 pub fn map_plugin(app: &mut App) {
-    app.add_systems(
+    app.init_resource::<Town>().add_systems(
         Update,
         (
             rebuild,
@@ -94,6 +95,7 @@ impl Builder {
                 let free = cells.iter().copied().filter(|&c| map.lot_at(c).is_none());
                 free.collect()
             }
+            Some(Action::Vary(_)) => vec![],
             None if self.stroke.is_some() => vec![],
             None => match self.hover {
                 Some(c) if self.tool == Tool::Lot => map.lot_at(c).map_or(vec![c], |id| lot(&id)),
@@ -112,12 +114,18 @@ fn rebuild(
     mut commands: Commands,
     knobs: Res<MapKnobs>,
     voxel: Res<VoxelKnobs>,
+    houses: Res<HouseKnobs>,
     mut map: ResMut<Map>,
+    mut town: ResMut<Town>,
     mut world: ResMut<VoxelWorld>,
 ) {
     let resized = world.chunk_size() != voxel.applied_chunk_size() as i32;
     let changed = *knobs != *map.knobs();
     if !resized && !changed {
+        if houses.is_changed() {
+            let areas = town.update(&map, &houses);
+            map.voxelize(&town, &mut world, &areas);
+        }
         return;
     }
     if changed {
@@ -131,7 +139,8 @@ fn rebuild(
     if resized {
         world.reset(&mut commands, voxel.applied_chunk_size());
     }
-    map.voxelize_all(&mut world);
+    town.update(&map, &houses);
+    map.voxelize_all(&town, &mut world);
 }
 
 /// Mantém o foco no chão e a câmera fora das colinas.
@@ -150,8 +159,10 @@ fn control(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     knobs: Res<LotKnobs>,
+    houses: Res<HouseKnobs>,
     mut builder: ResMut<Builder>,
     mut map: ResMut<Map>,
+    mut town: ResMut<Town>,
     mut world: ResMut<VoxelWorld>,
 ) {
     let mut next = builder.clone();
@@ -193,10 +204,17 @@ fn control(
         }
         next.hover = point.and_then(|p| map.grid().cell_at(p));
         let action = if next.stroke.is_none() {
-            next.hover
-                .filter(|_| next.tool == Tool::Lot && keys.just_pressed(KeyCode::Delete))
-                .and_then(|c| map.lot_at(c))
-                .map(|lot| Action::Build { lot, cells: vec![] })
+            let lot = next
+                .hover
+                .filter(|_| next.tool == Tool::Lot)
+                .and_then(|c| map.lot_at(c));
+            if keys.just_pressed(KeyCode::Delete) {
+                lot.map(|lot| Action::Build { lot, cells: vec![] })
+            } else if keys.just_pressed(KeyCode::KeyV) {
+                lot.map(Action::Vary)
+            } else {
+                None
+            }
         } else if !buttons.pressed(MouseButton::Left) {
             let plan = next.plan(&map, &knobs);
             next.stroke = None;
@@ -205,8 +223,9 @@ fn control(
             None
         };
         if let Some(action) = action {
-            let areas = map.apply(action);
-            map.voxelize(&mut world, &areas);
+            let mut areas = map.apply(action);
+            areas.extend(town.update(&map, &houses));
+            map.voxelize(&town, &mut world, &areas);
         }
     }
     builder.set_if_neq(next);
@@ -374,7 +393,7 @@ fn draw(
         }
         (_, Tool::Street, true) => "RUA   Arrastar: apagar Rua   Esc: cancelar   B: sair",
         (_, Tool::Lot, false) => {
-            "LOTE   Arrastar: pintar ou aumentar   Shift: retirar   Delete: remover   Tab: Rua   Esc: cancelar   B: sair"
+            "LOTE   Arrastar: pintar ou aumentar   Shift: retirar   Delete: remover   V: outra versao   Tab: Rua   Esc: cancelar   B: sair"
         }
         (_, Tool::Lot, true) => "LOTE   Arrastar: retirar do Lote   Esc: cancelar   B: sair",
     };
@@ -415,11 +434,41 @@ fn draw(
         }
         p + Vec3::Y * LIFT
     };
+    let units = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
     let edge = |(cell, k): (u32, usize)| {
-        let corners = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
-        (0..=4).map(move |i| point(cell, corners[k].lerp(corners[(k + 1) % 4], i as f32 / 4.0)))
+        (0..=4).map(move |i| point(cell, units[k].lerp(units[(k + 1) % 4], i as f32 / 4.0)))
     };
     let grid = preview.grid();
+    // Onde a Rua não usa um canto da Célula dela, o contorno do Lote avança até ela.
+    let corners: Vec<(u32, u32, usize, Vec2)> = preview
+        .lots()
+        .keys()
+        .filter(|_| builder.active)
+        .flat_map(|&lot| {
+            let filled = preview.filled_corners(lot).into_iter();
+            filled.map(move |(street, k, end)| (lot, street, k, end))
+        })
+        .collect();
+    let border = |(cell, k): (u32, usize)| -> Vec<Vec3> {
+        let ends = grid.neighbors[cell as usize][k].and_then(|street| {
+            let k = grid.shared_edge(street, cell)?;
+            let corner = |c: usize| {
+                let mut found = corners.iter().filter(|f| (f.1, f.2) == (street, c));
+                found.next().map(|f| f.3)
+            };
+            let (a, b) = (corner(k), corner((k + 1) % 4));
+            (a.is_some() || b.is_some()).then(|| {
+                let (a, b) = (a.unwrap_or(units[k]), b.unwrap_or(units[(k + 1) % 4]));
+                (street, a, b)
+            })
+        });
+        match ends {
+            Some((street, a, b)) => (0..=4)
+                .map(|i| point(street, a.lerp(b, i as f32 / 4.0)))
+                .collect(),
+            None => edge((cell, k)).collect(),
+        }
+    };
 
     let mut sheet = |entity: Entity, width: f32, paint: &dyn Fn(&mut GizmoAsset)| {
         if let Ok(mut gizmo) = lines.get_mut(entity)
@@ -444,13 +493,13 @@ fn draw(
             }
         }
     });
-    // ponytail: o contorno aparece mesmo fora da construção porque ainda não há casa; some na core-06.
     let [normal, front, invalid] =
         [knobs.color, knobs.facade_color, knobs.invalid_color].map(Color::srgb_from_array);
     let bad = |lot: u32| problem.is_some() && edited == Some(lot);
     let facades: Vec<_> = preview
         .lots()
         .iter()
+        .filter(|_| builder.active)
         .map(|(&id, lot)| (id, lot, preview.facade(&lot.cells)))
         .collect();
     sheet(overlay.lots, knobs.line_width, &|asset| {
@@ -458,7 +507,7 @@ fn draw(
             let color = if bad(*id) { invalid } else { normal };
             for e in grid.outline(&lot.cells).into_iter().flatten() {
                 if bad(*id) || facade.as_ref().is_none_or(|f| !f.edges.contains(&e)) {
-                    asset.linestrip(edge(e), color);
+                    asset.linestrip(border(e), color);
                 }
             }
         }
@@ -469,13 +518,13 @@ fn draw(
                 continue;
             };
             for &e in &facade.edges {
-                asset.linestrip(edge(e), front);
+                asset.linestrip(border(e), front);
             }
             // Uma seta no meio do lado mostra para onde a casa vai olhar.
             let middles: Vec<Vec3> = facade
                 .edges
                 .iter()
-                .filter_map(|&e| edge(e).nth(2))
+                .filter_map(|&e| border(e).get(2).copied())
                 .collect();
             let center = middles.iter().sum::<Vec3>() / middles.len() as f32;
             let start = middles
@@ -490,7 +539,7 @@ fn draw(
     });
 
     let last = (PATCH - 1) as f32;
-    let patches: Vec<Vec<Vec3>> = marked
+    let mut patches: Vec<Vec<Vec3>> = marked
         .iter()
         .map(|&c| {
             (0..PATCH * PATCH)
@@ -498,6 +547,19 @@ fn draw(
                 .collect()
         })
         .collect();
+    if builder.tool == Tool::Lot && !builder.erase {
+        for &(lot, street, k, end) in &corners {
+            if !marked.iter().any(|&c| preview.lot_at(c) == Some(lot)) {
+                continue;
+            }
+            let (next, before) = (units[(k + 1) % 4], units[(k + 3) % 4]);
+            let at = |i: u32| {
+                let (u, v) = ((i % PATCH) as f32 / last, (i / PATCH) as f32 / last);
+                units[k].lerp(next, u).lerp(before.lerp(end, u), v)
+            };
+            patches.push((0..PATCH * PATCH).map(|i| point(street, at(i))).collect());
+        }
+    }
     let (fill, mesh, material) = &overlay.fill;
     if let Ok(mut visibility) = shown.get_mut(*fill) {
         *visibility = if patches.is_empty() {
@@ -540,6 +602,8 @@ mod tests {
         app.insert_resource(Map::new(knobs.clone()))
             .insert_resource(knobs)
             .init_resource::<VoxelKnobs>()
+            .init_resource::<HouseKnobs>()
+            .init_resource::<Town>()
             .init_resource::<VoxelWorld>()
             .init_resource::<CameraState>()
             .add_systems(Update, (rebuild, follow_ground));

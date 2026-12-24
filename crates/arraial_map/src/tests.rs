@@ -3,14 +3,14 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::noise::Rng;
 
-const SEEDS: std::ops::Range<u32> = 0..100;
+pub(crate) const SEEDS: std::ops::Range<u32> = 0..100;
 
 fn map(seed: u32) -> Map {
     Map::new(MapKnobs { seed, ..default() })
 }
 
 /// Traçado que passa pelos pontos dados.
-fn stroke(map: &Map, points: &[Vec2]) -> Vec<u32> {
+pub(crate) fn stroke(map: &Map, points: &[Vec2]) -> Vec<u32> {
     let mut stroke = Stroke::default();
     for &p in points {
         stroke.extend(map.grid(), p);
@@ -18,14 +18,14 @@ fn stroke(map: &Map, points: &[Vec2]) -> Vec<u32> {
     stroke.cells
 }
 
-fn random_stroke(map: &Map, rng: &mut Rng) -> Vec<u32> {
+pub(crate) fn random_stroke(map: &Map, rng: &mut Rng) -> Vec<u32> {
     let mut point = || Vec2::new(rng.unit(), rng.unit()) * 2.4 * HALF - 1.2 * HALF;
     let points = [point() / 1.2, point(), point()];
     stroke(map, &points)
 }
 
 /// Até `size` Células livres ligadas por arestas, em ordem crescente.
-fn random_lot(map: &Map, rng: &mut Rng, size: usize) -> Vec<u32> {
+pub(crate) fn random_lot(map: &Map, rng: &mut Rng, size: usize) -> Vec<u32> {
     let grid = map.grid();
     let free = |c: u32| !map.is_street(c) && map.lot_at(c).is_none();
     let mut pick = |n: usize| (rng.unit() * n as f32) as usize;
@@ -208,16 +208,16 @@ fn mesma_seed_e_mesmas_acoes_geram_o_mesmo_mapa() {
     // Os voxels também, e refazer só as áreas mudadas dá o mesmo que refazer tudo.
     let hash = |world: &VoxelWorld| world.fingerprint();
     let mut whole = VoxelWorld::new(32);
-    again.voxelize_all(&mut whole);
+    again.voxelize_all(&Town::default(), &mut whole);
     let mut step_by_step = VoxelWorld::new(32);
     let mut growing = Map::new(original.knobs().clone());
-    growing.voxelize_all(&mut step_by_step);
+    growing.voxelize_all(&Town::default(), &mut step_by_step);
     assert_ne!(hash(&whole), hash(&step_by_step));
     for action in original.actions() {
         let areas = growing.apply(action.clone());
         // Um Lote ainda não muda nenhum voxel.
         assert_eq!(areas.is_empty(), matches!(action, Action::Build { .. }));
-        growing.voxelize(&mut step_by_step, &areas);
+        growing.voxelize(&Town::default(), &mut step_by_step, &areas);
     }
     assert_eq!(hash(&whole), hash(&step_by_step));
 
@@ -283,7 +283,7 @@ fn encontro_de_ruas_forma_um_largo_sem_buracos() {
         });
         assert!(junctions.count() > 0, "seed {seed}");
 
-        let columns = map.columns(IVec2::splat(-MAP), 2 * MAP);
+        let columns = map.columns(Raster::new(IVec2::splat(-MAP), IVec2::splat(MAP)));
         let n = 2 * MAP as usize;
         // Manchas de mesmo material, por vizinhança de lado.
         let mut seen = vec![false; n * n];
@@ -449,7 +449,7 @@ fn relatorio() {
     );
     let mut world = VoxelWorld::new(32);
     let start = Instant::now();
-    map.voxelize_all(&mut world);
+    map.voxelize_all(&Town::default(), &mut world);
     println!("voxels do mapa: {:?}", start.elapsed());
     let cells = stroke(
         &map,
@@ -459,7 +459,7 @@ fn relatorio() {
     let areas = map.apply(Action::Draw(cells));
     println!("traçar: {:?}", start.elapsed());
     let start = Instant::now();
-    map.voxelize(&mut world, &areas);
+    map.voxelize(&Town::default(), &mut world, &areas);
     println!("voxels da rua: {:?}", start.elapsed());
 
     let mut rng = Rng::new(1, 61);

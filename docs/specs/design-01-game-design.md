@@ -24,6 +24,8 @@ Pequenos marcos liberam novos moradores, construções e decorações. Os morado
 
 **Propriedades que crescem por adições**, com referência em Manor Lords: uma fazenda começa pela sede, ganha áreas de plantio e depois armazéns, sempre ligados a ela.
 
+**Clima** (ideia de 2026-12-24): ventos variados e tempestades. O core já entrega o vento em quatro forças, da calmaria à tempestade (core-12).
+
 **Tipos de Construção previstos:** acampamento, fazenda e sobrado, depois da casa térrea.
 
 ## Edge cases
@@ -40,6 +42,7 @@ Pequenos marcos liberam novos moradores, construções e decorações. Os morado
 - ⚠️ **Moradores:** são indivíduos com nome e família ou uma população geral?
 - ⚠️ **Fazendas:** como as adições são marcadas e o que cada uma produz?
 - ⚠️ **Tempo:** o ciclo de dia e noite corre sozinho? Em que ritmo? Há estações?
+- ⚠️ **Clima:** o que muda o vento e traz uma tempestade? Ela tem chuva e raios? É só visual ou afeta a cidade e os moradores?
 - ⚠️ **Controle sobre a casa:** o que o player escolhe à mão além de "outra versão"?
 - ⚠️ **Outras câmeras:** só maquete, ou também um passeio na altura da rua?
 - ⚠️ **Escultura do terreno:** entra no jogo, e com que limite?
