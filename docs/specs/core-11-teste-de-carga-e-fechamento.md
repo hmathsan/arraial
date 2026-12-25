@@ -4,12 +4,12 @@
 Provar que o core aguenta uma cidade grande, fixar o tamanho do mapa e declarar o motor pronto para o game design.
 
 ## Needs
-- core-01 a core-10, core-12 e core-13.
+- core-01 a core-10 e core-12 a core-14.
 
 ## Behavior
 - Uma cidade de teste de 256 × 256 m, com cerca de 200 casas, Ruas, água, vegetação e luzes, é gerada automaticamente.
 - Ela é medida de perto, de longe, de dia, à noite e durante uma readaptação.
-- O core está pronto quando o player consegue, em um mapa com colinas, vegetação e rio:
+- O core está pronto quando o player consegue, em um mapa com colinas, vegetação, rio e praia:
   1. traçar uma Rua e pintar um Lote;
   2. ver nascer uma casa térrea caiada com Quintal, que se readapta se a Rua mudar;
   3. trocar a hora do dia, salvar e carregar, tudo dentro da meta de desempenho.
