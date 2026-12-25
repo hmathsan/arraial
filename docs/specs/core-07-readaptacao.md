@@ -42,7 +42,7 @@ Fazer a cidade reagir às mudanças: quando a Rua, o Lote ou o terreno muda, as 
 - Ver as casas se ajustarem é satisfatório, e nunca parece que o jogo destruiu algo que o player gostava.
 
 ## Result
-**2026-12-25: construída e corrigida depois do primeiro teste do usuário, que não viu mais congelamentos na vila. Falta a CPU ficar abaixo de 8 ms.** O trabalho aos poucos fica em `crates/arraial_map/src/works.rs`, as casas que sobem em `house.rs` (`Town`), a recusa em `lot.rs` (`Map::preview`) e os knobs em `assets/config/works.ron`.
+**2026-12-25: construída e corrigida depois do primeiro teste do usuário, que não viu mais congelamentos na vila. Tempos medidos no PC dele; falta a aprovação.** O trabalho aos poucos fica em `crates/arraial_map/src/works.rs`, as casas que sobem em `house.rs` (`Town`), a recusa em `lot.rs` (`Map::preview`) e os knobs em `assets/config/works.ron`.
 
 **Ver:** `cargo run --release -- --scene village` e traçar uma Rua ao lado das casas. `cargo run --release -- --scene drag` abre uma cena em que uma Rua se traça e se desfaz sozinha entre duas fileiras de casas.
 
@@ -67,11 +67,13 @@ Fazer a cidade reagir às mudanças: quando a Rua, o Lote ou o terreno muda, as 
 
 **Medido de novo pelo usuário em 2026-12-25, só com as correções acima**
 - CPU: mediana de 4,7 ms, p95 de 10,2 ms e pior quadro de 14,7 ms; 1.029 de 3.406 quadros passaram de 8 ms. ✗
-- GPU: mediana de 5,26 ms. ⚠️ Os passes de trabalho fixo também subiram (os raios da luz, de 0,48 para 1,15 ms, com o mesmo número de raios), o que sugere outro programa usando a placa. A repetir.
+- GPU: mediana de 5,26 ms. Não vale: havia outro jogo aberto ao mesmo tempo, o que também pesa na CPU.
 
 **CPU, segunda parte (2026-12-25).** Chão, casas, malhas e luz passaram a ser feitos em segundo plano; o quadro só recebe o que ficou pronto, até 6 pedaços (`remesh_per_frame`). As linhas da Malha são redesenhadas no quadro seguinte ao da prévia. Sobem até 4 casas ao mesmo tempo (`houses_at_once`), das mais próximas para as distantes. Na nuvem, a soma das medianas dessas partes na thread principal caiu de 4,2 para 0,8 ms.
 
-**Falta medir:** `cargo run --release -- --measure drag` com a segunda parte. As linhas `cpu_picos` trazem o pior quadro, quantos passaram de 8 ms e de que lado veio o peso.
+**Medido pelo usuário em 2026-12-25, com a segunda parte e sem outro jogo aberto**
+- GPU: mediana de 2,13 ms, p95 de 2,98 ms. ✓
+- CPU: mediana de 2,79 ms, p95 de 4,58 ms. 3 de 7.704 quadros passaram de 8 ms, com o pior em 14,07 ms. ⚠️ O critério pede nenhum. Nos três o peso veio do render (mediana de 9,6 ms), não do jogo (2,0 ms); a causa não foi investigada.
 
 **Como funciona**
 - A cidade persegue um mapa pedido. Durante o arraste de uma Rua, é o da prévia; ao soltar, é o confirmado, que já está pronto. Com Esc, volta a ser o de antes.
