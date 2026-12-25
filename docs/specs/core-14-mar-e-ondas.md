@@ -6,7 +6,7 @@ Fazer o mar parecer vivo: quem olha para ele vê ondas baixas chegarem, desabare
 ## Needs
 - core-08 (praia, foz e mar parado) e core-12 (ticks, velocidade e vento).
 - ADR [0004](../adr/0004-vegetacao-e-agua-andam-no-grid.md).
-- Referência visual: `prototypes/ondas-na-praia.html` (abra no navegador), à espera da avaliação do usuário.
+- Referência visual: `prototypes/ondas-na-praia.html` (abra no navegador), aprovada pelo usuário em 2026-12-24.
 
 ## Behavior
 O mar usa o relógio de ticks e o vento da core-12. Uma onda passa por quatro momentos:
@@ -46,8 +46,9 @@ Medido em 2026-12-24 no protótipo, fora do jogo. Não há número de GPU.
 ## Open defaults
 - ✅ **O mar entra no core, depois da core-12,** e reaproveita o movimento de voxels e o vento (the user, 2026-12-24).
 - ✅ **Visual:** ondas não muito altas, que desabam na praia com voxels brancos de espuma, sem simulação complexa (the user, 2026-12-24).
-- ⚠️ **Altura das ondas:** até 4 voxels (40 cm) na brisa e até 8 (80 cm) na tempestade. O protótipo tem um controle para escolher.
-- ⚠️ **Fim do mar:** ele vai até o horizonte, sumindo na névoa, ou acaba na borda da maquete? Recomendação: até o horizonte, com a parte de fora do mapa simplificada, porque as naus vêm de lá. O protótipo alterna entre os dois.
+- ✅ **Altura das ondas:** como no protótipo, até 4 voxels (40 cm) na brisa e até 8 (80 cm) na tempestade (the user, 2026-12-24).
+- ✅ **Fim do mar:** até o horizonte, sumindo na névoa, com a parte de fora do mapa simplificada (the user, 2026-12-24).
+- ✅ **Espuma e avanço das ondas** no estilo do protótipo: a espuma se desfaz em rendas na areia depois que a onda desaba (the user, 2026-12-24).
 
 ## Acceptance criteria
 
