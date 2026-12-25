@@ -3,6 +3,7 @@
 //! Fronteira com o app (`arraial`): este crate não conhece a câmera nem arquivos. O app escreve
 //! [`LodFocus`] a cada quadro, troca [`VoxelKnobs`] quando o arquivo muda e lê [`VoxelStats`].
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use bevy::asset::{AssetPath, embedded_asset, embedded_path};
@@ -18,12 +19,17 @@ use serde::{Deserialize, Serialize};
 
 mod gi;
 mod mesher;
+mod motion;
 mod scene;
 #[cfg(test)]
 mod tests;
 
 pub use gi::{GiKnobs, GiLevel, GiStats, GiSwitch};
 pub use mesher::{DIRS, MATERIAL_SLOTS, Quad, VOXEL, Volume, build_mesh, mesh_bytes, mesh_volume};
+pub use motion::{
+    Bed, GrassKnobs, LeafKnobs, MotionKnobs, MotionStats, MotionSwitch, Nature, TREE_KINDS,
+    Weather, Wind, WindLevel, Winds, hash, noise,
+};
 pub use scene::{GROUND_BOTTOM, House, MAP, TestScene};
 
 /// Aparência de um material. Cores em sRGB, `0xRRGGBB`.
@@ -83,6 +89,12 @@ impl Default for VoxelKnobs {
             mix,
             ..default()
         };
+        // Na água, a cor é a do grão: um voxel que anda não muda de tom em cada casa.
+        let water = |color| MaterialKnobs {
+            roughness: 0.6,
+            variation: 0.0,
+            ..m(color)
+        };
         Self {
             chunk_size: 32,
             lod_distances: [170.0, 340.0],
@@ -110,6 +122,16 @@ impl Default for VoxelKnobs {
                 m(0x4d7a2c),                  // 15 folha
                 m(0x67953a),                  // 16 folha clara
                 m(0x77706a),                  // 17 pedra
+                m(0x86ab4e),                  // 18 folha pálida
+                m(0x7da045),                  // 19 ponta de grama
+                m(0xa6c45c),                  // 20 ponta dobrada
+                water(0x104b5c),              // 21 água funda
+                water(0x1a6673),              // 22 água
+                water(0x35878a),              // 23 água rasa
+                water(0x5ba59f),              // 24 crista
+                water(0x86cbc2),              // 25 reflexo
+                water(0xeef6f0),              // 26 espuma
+                m(0xd9c08a),                  // 27 areia
             ],
         }
     }
@@ -195,8 +217,13 @@ pub struct VoxelWorld {
     dirty: HashSet<IVec3>,
     /// Pedaços cuja cópia grosseira está velha.
     changed: HashSet<IVec3>,
+    /// Pedaços escritos desde que alguém perguntou: é por eles que a grama se replanta.
+    edited: HashSet<IVec3>,
     /// Malhas em curso em segundo plano.
     meshing: HashMap<IVec3, Task<Built>>,
+    /// Voxels de uma cena que valem por cima do que o gerador escreve, e os de cada pedaço.
+    overlay: Arc<Vec<(IVec3, u8)>>,
+    overlaid: HashMap<IVec3, Vec<(u32, u8)>>,
 }
 
 impl VoxelWorld {
@@ -231,7 +258,31 @@ impl VoxelWorld {
         for entity in self.chunks.values().filter_map(|c| c.entity) {
             commands.entity(entity).despawn();
         }
-        *self = Self::new(chunk_size);
+        *self = Self {
+            overlay: std::mem::take(&mut self.overlay),
+            ..Self::new(chunk_size)
+        };
+        let n = self.chunk_size;
+        for &(p, material) in self.overlay.iter() {
+            let l = p.rem_euclid(IVec3::splat(n));
+            let coord = p.div_euclid(IVec3::splat(n));
+            let index = (l.x + n * (l.y + n * l.z)) as u32;
+            self.overlaid
+                .entry(coord)
+                .or_default()
+                .push((index, material));
+        }
+        let coords: Vec<IVec3> = self.overlaid.keys().copied().collect();
+        for coord in coords {
+            self.set_chunk(coord, vec![0; (n * n * n) as usize]);
+        }
+    }
+
+    /// Voxels postos à mão em uma cena (rio e árvores), por cima do mapa; 0 esvazia. Valem a partir
+    /// do próximo [`Self::reset`].
+    /// ponytail: a core-08 e a core-13 os levam para o gerador do mapa.
+    pub fn set_overlay(&mut self, voxels: Vec<(IVec3, u8)>) {
+        self.overlay = Arc::new(voxels);
     }
 
     /// Verdadeiro se o pedaço existe; fora deles tudo é vazio.
@@ -258,9 +309,12 @@ impl VoxelWorld {
 
     /// Substitui o conteúdo de um pedaço. Entram na fila ele, se mudou, e os vizinhos cuja face
     /// encostada mudou: só esses podem ter faces diferentes.
-    pub fn set_chunk(&mut self, coord: IVec3, voxels: Vec<u8>) {
+    pub fn set_chunk(&mut self, coord: IVec3, mut voxels: Vec<u8>) {
         let n = self.chunk_size;
         assert_eq!(voxels.len(), (n * n * n) as usize);
+        for &(i, material) in self.overlaid.get(&coord).into_iter().flatten() {
+            voxels[i as usize] = material;
+        }
         let old = self.chunks.get(&coord).map(|c| c.voxels.as_slice());
         let empty = voxels.iter().all(|&v| v == 0);
         match old {
@@ -289,6 +343,31 @@ impl VoxelWorld {
         self.chunks.entry(coord).or_default().voxels = voxels;
         self.dirty.insert(coord);
         self.changed.insert(coord);
+        self.edited.insert(coord);
+    }
+
+    /// Os voxels de um pedaço, em x, depois y, depois z.
+    pub fn chunk(&self, coord: IVec3) -> Option<&[u8]> {
+        self.chunks.get(&coord).map(|c| c.voxels.as_slice())
+    }
+
+    /// Topo (exclusivo) e material da coluna (x, z), em voxels; `None` se ela é vazia. As copas não
+    /// contam: há chão debaixo delas.
+    fn top(&self, column: IVec2) -> Option<(i32, u8)> {
+        let n = self.chunk_size;
+        let (tile, l) = (
+            column.div_euclid(IVec2::splat(n)),
+            column.rem_euclid(IVec2::splat(n)),
+        );
+        let layers = (scene::GROUND_BOTTOM.div_euclid(n)..=scene::CEILING.div_euclid(n)).rev();
+        layers
+            .filter_map(|ty| Some((ty, self.chunk(IVec3::new(tile.x, ty, tile.y))?)))
+            .find_map(|(ty, voxels)| {
+                (0..n).rev().find_map(|y| {
+                    let material = voxels[(l.x + n * (y + n * l.y)) as usize];
+                    (!matches!(material, 0 | 15 | 16 | 18)).then_some((ty * n + y + 1, material))
+                })
+            })
     }
 
     /// Os `count` pedaços de uma fila mais próximos de `focus`.
@@ -621,7 +700,7 @@ impl Plugin for VoxelPlugin {
                 extension,
             });
         app.insert_resource(VoxelMaterialHandle(material))
-            .add_plugins(gi::GiPlugin)
+            .add_plugins((gi::GiPlugin, motion::MotionPlugin))
             .add_systems(Update, spin);
     }
 }

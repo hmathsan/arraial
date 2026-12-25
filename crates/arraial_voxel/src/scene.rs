@@ -11,6 +11,8 @@ use crate::mesher::VOXEL;
 pub const MAP: i32 = 640;
 /// O chão ocupa `[GROUND_BOTTOM, 0)` em voxels.
 pub const GROUND_BOTTOM: i32 = -3;
+/// Acima desta camada não há nada, em voxels: é o topo da cópia da luz indireta.
+pub(crate) const CEILING: i32 = 123;
 /// Teto da cena, em voxels.
 const TOP: i32 = 96;
 

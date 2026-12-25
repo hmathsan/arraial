@@ -1120,7 +1120,7 @@ const SPECS = [
   ["core", "2. Construir", "core-06-casa-terrea-caiada.md", "core-06 Casa térrea caiada", "done", "Aprovada em 2026-12-24. 5.694 casas conferidas em 100 mapas; 22 casas em 1,69 ms de GPU na RTX 5070 (meta 2,7 ms). Gerar uma casa leva cerca de 40 ms na nuvem: a dividir na core-07"],
   ["core", "2. Construir", "core-07-readaptacao.md", "core-07 Readaptação", "done", "Aprovada em 2026-12-25: casas se ajustam durante o arraste e sobem de baixo para cima. Cena drag na RTX 5070: GPU em 2,13 ms (meta 2,7 ms) e CPU em 2,79 ms, com 3 de 7.704 quadros acima de 8 ms, aceitos pelo usuário"],
 
-  ["core", "3. Mundo vivo e fechamento", "core-12-prototipo-medido-de-movimento.md", "core-12 Protótipo de voxels em movimento", "ready", "0 ⚠️. Visual aprovado no protótipo do navegador em 2026-12-24 (prototypes/voxels-em-movimento.html): rio, grama e folhas soltas a 15 ticks por segundo, com velocidade ajustável. Vento da calmaria à tempestade. Falta fazer no jogo e medir a GPU, com orçamento de 0,6 ms"],
+  ["core", "3. Mundo vivo e fechamento", "core-12-prototipo-medido-de-movimento.md", "core-12 Protótipo de voxels em movimento", "partial", "0 ⚠️. Construída em 2026-12-25: cena nature, com grama, 60 árvores e um trecho de rio andando no grid a 15 ticks por segundo, e quatro ventos. Falta medir a GPU no PC do usuário (orçamento de 0,6 ms) e o playtest"],
   ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água: rio com correnteza e praia", "blocked", "Depende de core-12. 0 ⚠️. O rio deságua na praia onde as naus chegam; o mar entra parado e ganha ondas na core-14"],
   ["core", "3. Mundo vivo e fechamento", "core-14-mar-e-ondas.md", "core-14 Mar com ondas na praia", "blocked", "Depende de core-08 e core-12. 0 ⚠️. Visual aprovado no protótipo do navegador em 2026-12-24 (prototypes/ondas-na-praia.html): ondas de até 40 cm na brisa e 80 cm na tempestade, com mar até o horizonte"],
   ["core", "3. Mundo vivo e fechamento", "core-13-vegetacao.md", "core-13 Vegetação", "blocked", "Depende de core-08 e core-12. 0 ⚠️. Copa larga, palmeira, bananeira, arbusto e grama, que saem do caminho de Ruas e Lotes"],
@@ -1132,7 +1132,7 @@ const SPECS = [
 ];
 
 const NEXT = [
-  "Construir core-12: levar o movimento aprovado no protótipo para o jogo e medir a GPU, antes de core-08, core-14 e core-13.",
+  "Medir a core-12 no PC do usuário (grama, árvores e água em separado, na brisa e na tempestade) e fazer o playtest, antes de core-08, core-14 e core-13.",
 ];
 
 /* ── UI Implementation (no edits needed when updating specs) ──── */

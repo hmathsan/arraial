@@ -31,5 +31,15 @@
         (color: 0x4d7a2c, color2: 0x4d7a2c, mix: 0.0, roughness: 0.92, variation: 0.12), // 15 folha
         (color: 0x67953a, color2: 0x67953a, mix: 0.0, roughness: 0.92, variation: 0.12), // 16 folha clara
         (color: 0x77706a, color2: 0x77706a, mix: 0.0, roughness: 0.92, variation: 0.12), // 17 pedra
+        (color: 0x86ab4e, color2: 0x86ab4e, mix: 0.0, roughness: 0.92, variation: 0.12), // 18 folha pálida
+        (color: 0x7da045, color2: 0x7da045, mix: 0.0, roughness: 0.92, variation: 0.12), // 19 ponta de grama
+        (color: 0xa6c45c, color2: 0xa6c45c, mix: 0.0, roughness: 0.92, variation: 0.12), // 20 ponta dobrada
+        (color: 0x104b5c, color2: 0x104b5c, mix: 0.0, roughness: 0.60, variation: 0.00), // 21 água funda
+        (color: 0x1a6673, color2: 0x1a6673, mix: 0.0, roughness: 0.60, variation: 0.00), // 22 água
+        (color: 0x35878a, color2: 0x35878a, mix: 0.0, roughness: 0.60, variation: 0.00), // 23 água rasa
+        (color: 0x5ba59f, color2: 0x5ba59f, mix: 0.0, roughness: 0.60, variation: 0.00), // 24 crista
+        (color: 0x86cbc2, color2: 0x86cbc2, mix: 0.0, roughness: 0.60, variation: 0.00), // 25 reflexo
+        (color: 0xeef6f0, color2: 0xeef6f0, mix: 0.0, roughness: 0.60, variation: 0.00), // 26 espuma
+        (color: 0xd9c08a, color2: 0xd9c08a, mix: 0.0, roughness: 0.92, variation: 0.12), // 27 areia
     ],
 )

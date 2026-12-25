@@ -1,0 +1,37 @@
+// Voxels que se movem: grama, folhas e água (core-12). Recarrega com o jogo aberto.
+(
+    // Entre dois ticks nada se move, e em um tick um voxel anda no máximo uma casa.
+    ticks_per_second: 15.0,
+    // Fração dos ticks em que a água do meio do rio anda: 0.5 são 0,75 m/s.
+    water_speed: 0.5,
+    // Quanto dura a passagem de um vento a outro, em segundos.
+    passage_seconds: 6.0,
+    // `strength`: força, em degraus (a grama fica quase toda dobrada perto de 2). `size` e `speed`:
+    // tamanho das rajadas, em metros, e velocidade delas, em metros por segundo. `side`: para onde
+    // sopra (0 = +x, 1 = +z, 2 = -x, 3 = -z). `leaves`: ritmo das folhas, de 0 a 1.
+    winds: (
+        calm: (strength: 0.3, size: 7.0, speed: 1.5, side: 0, leaves: 0.2),
+        breeze: (strength: 1.0, size: 7.0, speed: 3.0, side: 0, leaves: 0.5),
+        strong: (strength: 1.6, size: 8.0, speed: 5.0, side: 0, leaves: 0.75),
+        storm: (strength: 2.3, size: 6.0, speed: 8.0, side: 0, leaves: 1.0),
+    ),
+    grass: (
+        // Multiplica a quantidade de tufos (até 1.4), e altura máxima deles, em voxels (até 3).
+        density: 1.0,
+        height: 3,
+        // Até onde a grama é desenhada, desde onde ela rareia e quanto dela sobra no fim, em metros.
+        distance: 170.0,
+        thin_from: 50.0,
+        far_density: 0.35,
+        // Até onde ela faz sombra, em metros.
+        shadow_distance: 50.0,
+    ),
+    leaves: (
+        // Fração das folhas que se move em cada força de vento, de 1 a 3.
+        shares: (0.3, 0.55, 0.85),
+        // Fração do tempo que uma folha solta passa fora do lugar.
+        away: 0.42,
+        // Além desta distância, em metros, as folhas ficam paradas.
+        distance: 170.0,
+    ),
+)
