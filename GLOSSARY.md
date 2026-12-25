@@ -57,5 +57,15 @@ Objeto pronto, feito à mão, que a geração posiciona em uma **Construção**,
 _Evitar_: decoração, item, asset
 
 **Época** (`Era`):
-O período histórico que determina materiais e formas de uma **Construção**.
-_Evitar_: nível, tier, idade
+O período histórico que determina materiais e formas de uma **Construção**. São quatro: Desembarque, Arraial, Vila e Cidade.
+_Evitar_: nível, tier, idade, etapa
+
+## Viver
+
+**Família** (`Family`):
+Os moradores que dividem um sobrenome e uma casa. É por ela que o jogo conta quem chega, nasce e trabalha.
+_Evitar_: população, unidade
+
+**Nau** (`Ship`):
+O navio que chega à praia com **Famílias**, mercadorias e um pedido, e parte com o que a cidade troca.
+_Evitar_: barco, caravela, trem
