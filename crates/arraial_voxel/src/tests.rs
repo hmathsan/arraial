@@ -271,18 +271,23 @@ fn sem_oscilacao_com_a_camera_parada_no_limite() {
 fn orcamento_por_quadro_e_respeitado() {
     let mut app = app();
     let mut world = VoxelWorld::new(N as u32);
+    world.set_chunk(IVec3::new(0, 2, 0), filled(N, |_| 1));
+    app.insert_resource(world);
+    // Só depois de a cidade aparecer pela primeira vez.
+    app.update();
+    app.update();
+    let mut world = app.world_mut().resource_mut::<VoxelWorld>();
     for x in 0..10 {
         world.set_chunk(IVec3::new(x * 2, 0, 0), filled(N, |_| 1));
     }
-    app.insert_resource(world);
-    app.world_mut()
-        .resource_mut::<VoxelKnobs>()
-        .remesh_per_frame = 3;
+    let mut knobs = app.world_mut().resource_mut::<VoxelKnobs>();
+    // Sem limite de tempo: aqui conta só a quantidade.
+    (knobs.remesh_per_frame, knobs.remesh_ms) = (3, f32::MAX);
     for pending in [7, 4, 1, 0] {
         app.update();
         let stats = *app.world().resource::<VoxelStats>();
         assert_eq!(stats.pending_chunks, pending);
-        assert_eq!(stats.faces, (10 - pending) * 6);
+        assert_eq!(stats.faces, (11 - pending) * 6);
         assert_eq!(stats.mesh_bytes, stats.faces * (4 * 24 + 6 * 2));
     }
 }

@@ -34,6 +34,27 @@ impl Volume {
             .then(|| (p.x + self.size.x * (p.y + self.size.y * p.z)) as usize)
     }
 
+    /// Quanto o índice muda ao andar um voxel em cada eixo.
+    fn strides(&self) -> [usize; 3] {
+        let [x, y, _] = self.size.to_array().map(|v| v as usize);
+        [1, x, x * y]
+    }
+
+    /// Uma linha de voxels em x, a partir de `p`, toda dentro dos limites.
+    pub(crate) fn row(&self, p: IVec3, len: usize) -> &[u8] {
+        let start = p
+            .as_uvec3()
+            .dot(UVec3::from(self.strides().map(|s| s as u32))) as usize;
+        &self.data[start..start + len]
+    }
+
+    pub(crate) fn row_mut(&mut self, p: IVec3, len: usize) -> &mut [u8] {
+        let start = p
+            .as_uvec3()
+            .dot(UVec3::from(self.strides().map(|s| s as u32))) as usize;
+        &mut self.data[start..start + len]
+    }
+
     pub fn get(&self, p: IVec3) -> u8 {
         self.index(p).map_or(0, |i| self.data[i])
     }
@@ -90,18 +111,35 @@ fn majority(count: &[u32; MATERIAL_SLOTS]) -> u8 {
 /// Sólido se qualquer voxel for sólido: assim paredes finas e telhados nunca somem, e o nível
 /// grosso contém o fino (o que garante bordas sem frestas entre níveis).
 pub(crate) fn fuse(vol: &Volume, min: IVec3, f: i32) -> Option<[u8; 6]> {
+    // A maioria dos cubos é só ar: sai antes de contar.
+    let inside = min.cmpge(IVec3::ZERO).all() && (min + f).cmple(vol.size).all();
+    let mut rows = (0..f * f).map(|i| min + IVec3::new(0, i % f, i / f));
+    if inside && rows.all(|p| vol.row(p, f as usize).iter().all(|&m| m == 0)) {
+        return None;
+    }
     let mut all = [0u32; MATERIAL_SLOTS];
     let mut visible = [[0u32; MATERIAL_SLOTS]; 6];
     let mut solid = false;
+    // Com uma folga em volta, dispensa conferir limites.
+    let padded = min.cmpge(IVec3::ONE).all() && (min + f).cmplt(vol.size).all();
+    let strides = vol.strides();
     for p in all_voxels(min, IVec3::splat(f)) {
-        let m = vol.get(p) as usize % MATERIAL_SLOTS;
+        let i = p.as_uvec3().dot(UVec3::from(strides.map(|s| s as u32))) as usize;
+        let m = if padded { vol.data[i] } else { vol.get(p) } as usize % MATERIAL_SLOTS;
         if m == 0 {
             continue;
         }
         solid = true;
         all[m] += 1;
         for (d, dir) in DIRS.iter().enumerate() {
-            if vol.get(p + *dir) == 0 {
+            let next = if !padded {
+                vol.get(p + *dir)
+            } else if d.is_multiple_of(2) {
+                vol.data[i + strides[d / 2]]
+            } else {
+                vol.data[i - strides[d / 2]]
+            };
+            if next == 0 {
                 visible[d][m] += 1;
             }
         }
@@ -133,7 +171,9 @@ pub fn mesh_volume(vol: &Volume, pad: i32, level: u8) -> Vec<Quad> {
     let core = vol.size - IVec3::splat(2 * pad);
     let cells = (core + IVec3::splat(f - 1)) / f;
     let strides = IVec3::new(1, cells.x, cells.x * cells.y);
+    let direct = f == 1 && pad == 1;
     let grid: Vec<Option<[u8; 6]>> = all_voxels(IVec3::ZERO, cells)
+        .take(if direct { 0 } else { usize::MAX })
         .map(|c| {
             let min = c * f + IVec3::splat(pad);
             if f == 1 {
@@ -161,24 +201,52 @@ pub fn mesh_volume(vol: &Volume, pad: i32, level: u8) -> Vec<Quad> {
                 c
             };
             mask.clear();
-            for j in 0..nv {
-                for i in 0..nu {
-                    let c = at(i, j);
-                    let Some(materials) = cell(c) else {
-                        mask.push(0);
-                        continue;
-                    };
-                    let n = c + *dir;
-                    let hidden = if n[a] >= 0 && n[a] < cells[a] {
-                        cell(n).is_some()
-                    } else {
-                        let mut min = c * f + IVec3::splat(pad);
-                        min[a] += if d.is_multiple_of(2) { f } else { -1 };
-                        let mut size = IVec3::splat(f);
-                        size[a] = 1;
-                        all_voxels(min, size).all(|p| vol.get(p) != 0)
-                    };
-                    mask.push(if hidden { 0 } else { materials[d] });
+            if direct {
+                // O caso do jogo, sem conferir limites: todo vizinho está no volume.
+                let strides = vol.strides();
+                let first = at(0, 0) + 1;
+                let first = first.x as usize * strides[0]
+                    + first.y as usize * strides[1]
+                    + first.z as usize * strides[2];
+                for j in 0..nv {
+                    let row = first + j * strides[v];
+                    mask.extend((0..nu).map(|i| {
+                        let here = row + i * strides[u];
+                        let next = if d.is_multiple_of(2) {
+                            here + strides[a]
+                        } else {
+                            here - strides[a]
+                        };
+                        if vol.data[next] == 0 {
+                            vol.data[here]
+                        } else {
+                            0
+                        }
+                    }));
+                }
+                if mask.iter().all(|&m| m == 0) {
+                    continue;
+                }
+            } else {
+                for j in 0..nv {
+                    for i in 0..nu {
+                        let c = at(i, j);
+                        let Some(materials) = cell(c) else {
+                            mask.push(0);
+                            continue;
+                        };
+                        let n = c + *dir;
+                        let hidden = if n[a] >= 0 && n[a] < cells[a] {
+                            cell(n).is_some()
+                        } else {
+                            let mut min = c * f + IVec3::splat(pad);
+                            min[a] += if d.is_multiple_of(2) { f } else { -1 };
+                            let mut size = IVec3::splat(f);
+                            size[a] = 1;
+                            all_voxels(min, size).all(|p| vol.get(p) != 0)
+                        };
+                        mask.push(if hidden { 0 } else { materials[d] });
+                    }
                 }
             }
             // Fusão gulosa: estende em u, depois em v.

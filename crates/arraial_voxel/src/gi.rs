@@ -308,8 +308,11 @@ impl GiGrid {
                             let coverage: Vec<u8> = cells_in(IVec3::ZERO, IVec3::splat(n / f))
                                 .map(|c| {
                                     let min = c * f + 1;
-                                    let full =
-                                        cells_in(min, min + f).filter(|&p| vol.get(p) != 0).count();
+                                    let rows = (0..f * f).map(|i| IVec3::new(0, i % f, i / f));
+                                    let full: usize = rows
+                                        .map(|r| vol.row(min + r, f as usize))
+                                        .map(|row| row.iter().filter(|&&m| m != 0).count())
+                                        .sum();
                                     (full * 255 / (f * f * f) as usize) as u8
                                 })
                                 .collect();
@@ -321,9 +324,12 @@ impl GiGrid {
         });
 
         let mut changes = GridChanges::default();
+        // Onde uma célula ficou ou deixou de ser cheia: só aí os pontos de luz mudam.
+        let mut moved = Vec::new();
         for (chunk, solid, coverage) in fused.into_iter().flatten() {
             let min = (chunk * n - ORIGIN).div_euclid(IVec3::splat(cell));
             let max = min + n / cell;
+            let (mut repainted, mut reshaped) = (false, false);
             for (c, value) in cells_in(min, max).zip(solid) {
                 if c.cmplt(IVec3::ZERO).any() || c.cmpge(self.dims).any() {
                     continue;
@@ -334,18 +340,21 @@ impl GiGrid {
                     self.release(old - 1, &mut changes);
                 }
                 if value != 0 || old & SOLID != 0 {
+                    repainted |= value != old;
+                    reshaped |= (value ^ old) & SOLID != 0;
                     self.cells[i] = value;
                 }
             }
             let lo = (min - 1).max(IVec3::ZERO);
             let hi = (max + 1).min(self.dims);
-            if lo.cmplt(hi).all() {
+            if repainted && lo.cmplt(hi).all() {
                 changes.boxes.push((lo, hi));
+                moved.extend(reshaped.then_some((lo, hi)));
             }
             changes.coverage.push((chunk, coverage));
         }
 
-        for (lo, hi) in changes.boxes.clone() {
+        for &(lo, hi) in &moved {
             for c in cells_in(lo, hi) {
                 let i = self.index(c);
                 let value = self.cells[i];
@@ -361,7 +370,7 @@ impl GiGrid {
                 }
             }
         }
-        for &(lo, hi) in &changes.boxes {
+        for &(lo, hi) in &moved {
             for b in cells_in(lo / BRICK, (hi - 1) / BRICK + 1) {
                 let min = b * BRICK;
                 let full = cells_in(min, min + BRICK).any(|c| self.get(c) & SOLID != 0);
@@ -459,7 +468,10 @@ fn ray_rotation(cycle: u32, phase: u32) -> Mat3 {
 }
 
 fn bytes(words: impl IntoIterator<Item = u32>) -> Vec<u8> {
-    words.into_iter().flat_map(u32::to_le_bytes).collect()
+    let words = words.into_iter();
+    let mut bytes = Vec::with_capacity(words.size_hint().0 * 4);
+    words.for_each(|word| bytes.extend_from_slice(&word.to_le_bytes()));
+    bytes
 }
 
 fn texture(images: &mut Assets<Image>, size: IVec3, format: TextureFormat) -> Handle<Image> {
@@ -505,13 +517,12 @@ fn update_gi(
         level.rays = 0;
         level.rays_change = 0;
     }
-    let mut queue = uploads.0.lock().unwrap();
     let cell = level.cell as i32;
     let reset = grid.cell != cell || grid.chunk_size != world.chunk_size;
     if reset {
         *grid = GiGrid::new(cell, world.chunk_size);
         world.changed = world.chunks.keys().copied().collect();
-        queue.clear();
+        uploads.0.lock().unwrap().clear();
         let mut buffer = |size: usize| {
             buffers.add(ShaderBuffer::with_size(
                 size as u64,
@@ -532,6 +543,10 @@ fn update_gi(
 
     if !world.changed.is_empty() {
         render.settled = -HOLD_CYCLES;
+        // A fila só é trancada para entregar tudo de uma vez, no fim. `GiGrid::apply` espera outras
+        // threads, e uma delas pode estar parada em `upload`, à espera da fila: com ela trancada
+        // aqui, o jogo parava para sempre.
+        let mut queue = Vec::new();
         // Uma mudança grande se espalha por vários quadros. Na mesma ordem e no mesmo ritmo das
         // malhas: nenhuma aparece antes da luz dela. Só o começo é de uma vez.
         let budget = if reset {
@@ -553,13 +568,15 @@ fn update_gi(
                 data: bytes(cells_in(lo, hi).map(|c| grid.get(c))),
             });
         }
-        queue.push(Upload::Texture {
-            image: render.bricks.id(),
-            origin: IVec3::ZERO,
-            size: grid.dims / BRICK,
-            texel: 4,
-            data: bytes(grid.bricks.iter().copied()),
-        });
+        if !changes.boxes.is_empty() {
+            queue.push(Upload::Texture {
+                image: render.bricks.id(),
+                origin: IVec3::ZERO,
+                size: grid.dims / BRICK,
+                texel: 4,
+                data: bytes(grid.bricks.iter().copied()),
+            });
+        }
         let n = world.chunk_size;
         for (chunk, coverage) in changes.coverage {
             let origin = (chunk * n - ORIGIN).div_euclid(IVec3::splat(COVERAGE_CELL));
@@ -587,6 +604,7 @@ fn update_gi(
                 data: bytes(grid.probe_cells[lo..hi].iter().copied()),
             });
         }
+        uploads.0.lock().unwrap().append(&mut queue);
     }
 
     let probes = grid.probe_cells.len();

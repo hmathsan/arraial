@@ -86,8 +86,8 @@ impl Default for VoxelKnobs {
             chunk_size: 32,
             lod_distances: [170.0, 340.0],
             hysteresis: 3.0,
-            remesh_per_frame: 16,
-            remesh_ms: 2.0,
+            remesh_per_frame: 8,
+            remesh_ms: 1.0,
             materials: vec![
                 two(0x6f9440, 0x5f8636, 0.5), // 1 grama
                 m(0x5f8636),                  // 2 grama escura
@@ -139,7 +139,7 @@ impl VoxelKnobs {
             lod_distances: [near, finite(self.lod_distances[1], 340.0).max(near)],
             hysteresis: finite(self.hysteresis, 0.0).max(0.0),
             remesh_per_frame: self.remesh_per_frame.clamp(1, 4096),
-            remesh_ms: finite(self.remesh_ms, 2.0).max(0.0),
+            remesh_ms: finite(self.remesh_ms, 1.0).max(0.0),
             materials,
         }
     }
@@ -312,15 +312,12 @@ impl VoxelWorld {
                 1 => 0..1,
                 _ => n - 1..n,
             };
+            let (x, len) = (range(0).start, range(0).len());
             for z in range(2) {
                 for y in range(1) {
-                    for x in range(0) {
-                        let p = IVec3::new(x, y, z);
-                        vol.set(
-                            p + offset * n + 1,
-                            chunk.voxels[(x + n * (y + n * z)) as usize],
-                        );
-                    }
+                    let from = (x + n * (y + n * z)) as usize;
+                    vol.row_mut(IVec3::new(x, y, z) + offset * n + 1, len)
+                        .copy_from_slice(&chunk.voxels[from..from + len]);
                 }
             }
         }
@@ -474,6 +471,9 @@ fn update_lod(
     }
 }
 
+/// Quantas vezes mais trabalho por quadro até as malhas ficarem prontas pela primeira vez.
+const OPENING: u32 = 16;
+
 /// Refaz até `remesh_per_frame` pedaços, os mais próximos primeiro, enquanto houver tempo.
 fn remesh(
     mut commands: Commands,
@@ -482,12 +482,19 @@ fn remesh(
     mut world: ResMut<VoxelWorld>,
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<VoxelMaterialHandle>,
+    mut opened: Local<bool>,
 ) {
     if world.dirty.is_empty() {
+        *opened |= !world.chunks.is_empty();
         return;
     }
     let start = Instant::now();
-    let knobs = knobs.sanitized();
+    let mut knobs = knobs.sanitized();
+    if !*opened {
+        // Ao abrir, a cidade inteira aparece logo: ainda não há jogo para travar.
+        knobs.remesh_per_frame *= OPENING;
+        knobs.remesh_ms *= OPENING as f32;
+    }
     let n = world.chunk_size;
     let queue = world.nearest(&world.dirty, focus.0, knobs.remesh_per_frame as usize);
 

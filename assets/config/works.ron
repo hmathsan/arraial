@@ -2,6 +2,7 @@
 (
     rise_seconds: 0.7,         // quanto uma casa leva para se montar de baixo para cima
     steps_per_second: 20.0,    // degraus da montagem: cada um acrescenta uma fiada de voxels
+    settle_seconds: 0.4,       // uma casa que já existe só se refaz depois de a Rua em volta parar por este tempo
     houses_per_frame: 1,       // quantas casas prontas começam a subir em cada quadro
-    budget_ms: 1.5,            // tempo por quadro para reescrever o chão e as casas
+    budget_ms: 1.0,            // tempo por quadro para reescrever o chão e as casas
 )

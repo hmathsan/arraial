@@ -12,6 +12,7 @@ use arraial_voxel::{LodFocus, VoxelKnobs, VoxelWorld};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use bevy::window::PrimaryWindow;
 
 use crate::camera::{CameraControl, CameraState};
@@ -549,16 +550,23 @@ fn draw(
             }
         }
     };
-    sheet(overlay.grid, 1.5, &|asset| {
-        let shown = if builder.active { grid.cells.len() } else { 0 };
-        for (c, cell) in grid.cells.iter().enumerate().take(shown) {
-            for k in 0..4 {
+    // A Malha inteira muda a cada Célula do traçado: as threads dividem a conta.
+    let count = if builder.active { grid.cells.len() } else { 0 };
+    let cells: Vec<u32> = (0..count as u32).collect();
+    let edges = cells.par_chunk_map(ComputeTaskPool::get_or_init(default), 256, |_, cells| {
+        let sides = cells.iter().flat_map(|&c| (0..4).map(move |k| (c, k)));
+        sides
+            .filter(|&(c, k)| {
                 // Cada aresta uma vez só.
-                if cell[k] > cell[(k + 1) % 4] && grid.neighbors[c][k].is_some() {
-                    continue;
-                }
-                asset.linestrip(edge((c as u32, k)), Color::srgba(1.0, 0.97, 0.8, 0.35));
-            }
+                let cell = grid.cells[c as usize];
+                cell[k] <= cell[(k + 1) % 4] || grid.neighbors[c as usize][k].is_none()
+            })
+            .map(|side| edge(side).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    });
+    sheet(overlay.grid, 1.5, &|asset| {
+        for strip in edges.iter().flatten() {
+            asset.linestrip(strip.iter().copied(), Color::srgba(1.0, 0.97, 0.8, 0.35));
         }
     });
     let [normal, front, invalid] =

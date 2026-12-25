@@ -25,6 +25,9 @@ pub struct WorksKnobs {
     pub rise_seconds: f32,
     /// Degraus da montagem por segundo.
     pub steps_per_second: f32,
+    /// Uma casa que já existe só se refaz depois de a descrição dela ficar parada este tempo, em
+    /// segundos: enquanto a Rua avança, cada Célula nova mexe um pouco na Malha em volta.
+    pub settle_seconds: f32,
     /// Quantas casas prontas começam a subir em cada quadro.
     pub houses_per_frame: usize,
     /// Tempo por quadro para reescrever o chão e as casas, em milissegundos.
@@ -36,8 +39,9 @@ impl Default for WorksKnobs {
         Self {
             rise_seconds: 0.7,
             steps_per_second: 20.0,
+            settle_seconds: 0.4,
             houses_per_frame: 1,
-            budget_ms: 1.5,
+            budget_ms: 1.0,
         }
     }
 }
@@ -47,6 +51,7 @@ impl WorksKnobs {
         for (name, value, min, max) in [
             ("rise_seconds", self.rise_seconds, 0.05, 60.0),
             ("steps_per_second", self.steps_per_second, 1.0, 240.0),
+            ("settle_seconds", self.settle_seconds, 0.0, 10.0),
             ("houses_per_frame", self.houses_per_frame as f32, 1.0, 1e3),
             ("budget_ms", self.budget_ms, 0.1, 1e3),
         ] {
@@ -68,7 +73,11 @@ pub struct Works {
     goal: Option<Goal>,
     town: Town,
     /// Levantamento do que mudou com o último mapa pedido.
-    survey: Option<Task<Survey>>,
+    pub(crate) survey: Option<Task<Survey>>,
+    /// O último levantamento pronto e as casas dele que ainda não foram pedidas: o resumo de cada
+    /// uma e quanto falta para ela contar como parada, em segundos.
+    latest: Option<Arc<Survey>>,
+    pub(crate) waiting: BTreeMap<u32, (u64, f32)>,
     /// Casas em geração e casas prontas que ainda não subiram, com o resumo de cada uma.
     jobs: BTreeMap<u32, (u64, Task<House>)>,
     ready: Vec<(u32, u64, House)>,
@@ -104,6 +113,7 @@ impl Works {
     /// Verdadeiro se o mundo já é o do mapa pedido.
     pub fn idle(&self) -> bool {
         self.survey.is_none()
+            && self.waiting.is_empty()
             && self.jobs.is_empty()
             && self.ready.is_empty()
             && self.stale.is_empty()
@@ -152,7 +162,11 @@ impl Works {
         let focus = focus / VOXEL;
         if let Some(survey) = self.survey.as_mut().and_then(check_ready) {
             self.survey = None;
-            self.start_houses(survey, focus, world);
+            self.want_houses(survey, knobs, world);
+        }
+        // Sem levantamento em curso, `latest` é o do mapa pedido.
+        if self.survey.is_none() {
+            self.start_houses(focus, dt.min(0.1));
         }
         self.jobs.retain(|&lot, (key, task)| {
             let house = check_ready(task);
@@ -189,12 +203,8 @@ impl Works {
         self.write(knobs.budget_ms, focus, world);
     }
 
-    /// Com o levantamento pronto, pede as casas que faltam, das mais próximas para as distantes.
-    fn start_houses(&mut self, survey: Survey, focus: Vec2, world: &VoxelWorld) {
-        let Some(goal) = &self.goal else {
-            return;
-        };
-        let (map, houses) = (goal.map.clone(), goal.houses.clone());
+    /// Com o levantamento pronto, separa as casas que faltam e cancela as que não servem mais.
+    fn want_houses(&mut self, survey: Survey, knobs: &WorksKnobs, world: &VoxelWorld) {
         self.town.adopt(&survey);
         let mut wanted = Vec::new();
         for lot in self.town.stale(&survey) {
@@ -210,10 +220,36 @@ impl Works {
         wanted.retain(|(lot, _)| {
             !self.jobs.contains_key(lot) && !self.ready.iter().any(|r| r.0 == *lot)
         });
-        let far = |lot: u32| survey.center(lot).as_vec2().distance(focus);
-        wanted.sort_by(|a, b| far(a.0).total_cmp(&far(b.0)));
-        let survey = Arc::new(survey);
+        let old = std::mem::take(&mut self.waiting);
         for (lot, key) in wanted {
+            // Um Lote ainda vazio não espera.
+            let wait = match (old.get(&lot), self.town.house(lot)) {
+                (Some(&(last, left)), _) if last == key => left,
+                (_, Some(_)) => knobs.settle_seconds,
+                (_, None) => 0.0,
+            };
+            self.waiting.insert(lot, (key, wait));
+        }
+        self.latest = Some(Arc::new(survey));
+    }
+
+    /// Pede as casas que já pararam de mudar, das mais próximas para as distantes.
+    fn start_houses(&mut self, focus: Vec2, dt: f32) {
+        let (Some(goal), Some(survey)) = (&self.goal, &self.latest) else {
+            return;
+        };
+        let (map, houses) = (&goal.map, &goal.houses);
+        let mut still = Vec::new();
+        self.waiting.retain(|&lot, (key, left)| {
+            *left -= dt;
+            if *left <= 0.0 {
+                still.push((lot, *key));
+            }
+            *left > 0.0
+        });
+        let far = |lot: u32| survey.center(lot).as_vec2().distance(focus);
+        still.sort_by(|a, b| far(a.0).total_cmp(&far(b.0)));
+        for (lot, key) in still {
             let (map, houses, survey) = (map.clone(), houses.clone(), survey.clone());
             let house = async move { survey.house(&map, &houses, lot) };
             let task = AsyncComputeTaskPool::get_or_init(default).spawn(house);
