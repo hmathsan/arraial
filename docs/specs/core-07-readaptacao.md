@@ -42,7 +42,7 @@ Fazer a cidade reagir às mudanças: quando a Rua, o Lote ou o terreno muda, as 
 - Ver as casas se ajustarem é satisfatório, e nunca parece que o jogo destruiu algo que o player gostava.
 
 ## Result
-**2026-12-25: construída e corrigida depois do primeiro teste do usuário, que não viu mais congelamentos na vila. Tempos medidos no PC dele; falta a aprovação.** O trabalho aos poucos fica em `crates/arraial_map/src/works.rs`, as casas que sobem em `house.rs` (`Town`), a recusa em `lot.rs` (`Map::preview`) e os knobs em `assets/config/works.ron`.
+**2026-12-25: construída e corrigida depois do primeiro teste do usuário, que não viu mais congelamentos na vila. Aprovada pelo usuário em 2026-12-25, com 3 picos isolados de CPU.** O trabalho aos poucos fica em `crates/arraial_map/src/works.rs`, as casas que sobem em `house.rs` (`Town`), a recusa em `lot.rs` (`Map::preview`) e os knobs em `assets/config/works.ron`.
 
 **Ver:** `cargo run --release -- --scene village` e traçar uma Rua ao lado das casas. `cargo run --release -- --scene drag` abre uma cena em que uma Rua se traça e se desfaz sozinha entre duas fileiras de casas.
 
@@ -73,7 +73,7 @@ Fazer a cidade reagir às mudanças: quando a Rua, o Lote ou o terreno muda, as 
 
 **Medido pelo usuário em 2026-12-25, com a segunda parte e sem outro jogo aberto**
 - GPU: mediana de 2,13 ms, p95 de 2,98 ms. ✓
-- CPU: mediana de 2,79 ms, p95 de 4,58 ms. 3 de 7.704 quadros passaram de 8 ms, com o pior em 14,07 ms. ⚠️ O critério pede nenhum. Nos três o peso veio do render (mediana de 9,6 ms), não do jogo (2,0 ms); a causa não foi investigada.
+- CPU: mediana de 2,79 ms, p95 de 4,58 ms. 3 de 7.704 quadros passaram de 8 ms, com o pior em 14,07 ms. O critério pede nenhum; o usuário aceitou os três em 2026-12-25. Neles o peso veio do render (mediana de 9,6 ms), não do jogo (2,0 ms); a causa não foi investigada.
 
 **Como funciona**
 - A cidade persegue um mapa pedido. Durante o arraste de uma Rua, é o da prévia; ao soltar, é o confirmado, que já está pronto. Com Esc, volta a ser o de antes.
