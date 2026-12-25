@@ -1121,18 +1121,19 @@ const SPECS = [
   ["core", "2. Construir", "core-07-readaptacao.md", "core-07 Readaptação", "partial", "0 ⚠️. Construída em 2026-12-24: casas se ajustam durante o arraste e sobem de baixo para cima. Falta o playtest e medir a cena drag na RTX 5070", true],
 
   ["core", "3. Mundo vivo e fechamento", "core-12-prototipo-medido-de-movimento.md", "core-12 Protótipo de voxels em movimento", "ready", "0 ⚠️. Visual aprovado no protótipo do navegador em 2026-12-24 (prototypes/voxels-em-movimento.html): rio, grama e folhas soltas a 15 ticks por segundo, com velocidade ajustável. Vento da calmaria à tempestade. Falta fazer no jogo e medir a GPU, com orçamento de 0,6 ms"],
-  ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água: rio com correnteza", "blocked", "Depende de core-12. 0 ⚠️. O rio vem primeiro, com nível fixo e ponto de chegada do próprio mapa; o mar fica para depois do core"],
+  ["core", "3. Mundo vivo e fechamento", "core-08-agua-e-costa.md", "core-08 Água: rio com correnteza e praia", "blocked", "Depende de core-12. 0 ⚠️. O rio deságua na praia onde as naus chegam; o mar entra parado e ganha ondas na core-14"],
+  ["core", "3. Mundo vivo e fechamento", "core-14-mar-e-ondas.md", "core-14 Mar com ondas na praia", "blocked", "Depende de core-08 e core-12. 0 ⚠️. Visual aprovado no protótipo do navegador em 2026-12-24 (prototypes/ondas-na-praia.html): ondas de até 40 cm na brisa e 80 cm na tempestade, com mar até o horizonte"],
   ["core", "3. Mundo vivo e fechamento", "core-13-vegetacao.md", "core-13 Vegetação", "blocked", "Depende de core-08 e core-12. 0 ⚠️. Copa larga, palmeira, bananeira, arbusto e grama, que saem do caminho de Ruas e Lotes"],
-  ["core", "3. Mundo vivo e fechamento", "core-09-hora-do-dia-e-acabamento.md", "core-09 Hora do dia e acabamento", "blocked", "Depende de core-03, core-06, core-08 e core-13. 0 ⚠️"],
+  ["core", "3. Mundo vivo e fechamento", "core-09-hora-do-dia-e-acabamento.md", "core-09 Hora do dia e acabamento", "blocked", "Depende de core-03, core-06, core-08, core-13 e core-14. 0 ⚠️"],
   ["core", "3. Mundo vivo e fechamento", "core-10-salvar-e-carregar.md", "core-10 Salvar e carregar", "blocked", "Depende de core-07, core-08 e core-13. 2 ⚠️: geradores que mudam e salvamento automático"],
-  ["core", "3. Mundo vivo e fechamento", "core-11-teste-de-carga-e-fechamento.md", "core-11 Teste de carga e fechamento", "blocked", "Depende de core-01 a core-10, core-12 e core-13. 1 ⚠️: processador e memória mínimos"],
+  ["core", "3. Mundo vivo e fechamento", "core-11-teste-de-carga-e-fechamento.md", "core-11 Teste de carga e fechamento", "blocked", "Depende de core-01 a core-10 e core-12 a core-14. 1 ⚠️: processador e memória mínimos"],
 
-  ["design", "Game design", "design-01-game-design.md", "design-01 Game design", "refine", "13 ⚠️. Rascunho com as ideias do usuário, a detalhar depois de core-11. A abordagem sobre escravidão e povos indígenas vem antes das outras decisões"],
+  ["design", "Game design", "design-01-game-design.md", "design-01 Game design", "refine", "13 ⚠️. Pesquisa pronta e decisões do usuário registradas: cozy, praia das naus na foz de um rio, barracas no começo, arquitetura que evolui, sem escravidão nem temas indígenas"],
 ];
 
 const NEXT = [
   "Playtest de core-07 e medição da cena drag no PC do usuário.",
-  "Construir core-12: levar o movimento aprovado no protótipo para o jogo e medir a GPU, antes de core-08 e core-13.",
+  "Construir core-12: levar o movimento aprovado no protótipo para o jogo e medir a GPU, antes de core-08, core-14 e core-13.",
 ];
 
 /* ── UI Implementation (no edits needed when updating specs) ──── */

@@ -8,14 +8,22 @@ Definir o que o player faz, por que continua jogando e como a cidade evolui, em 
 ## Needs
 - core-11.
 
-## Decisão que vem antes das outras
-- ⚠️ **Escravidão e povos indígenas:** o tema do jogo é a própria colonização do Brasil, então o silêncio também seria uma posição. O usuário precisa decidir como o jogo trata os dois assuntos. A resposta muda moradores, economia, narrativa e talvez a ambientação.
+## Pesquisa
+[Pesquisa para o game design do Arraial](https://claude.ai/artifact/BYmJLKTPpQzccwKqDxxhyX) (2026-12-24): jogos parecidos, queixas dos jogadores, história do litoral no século XVI e uma proposta. As recomendações dela aparecem abaixo nos ⚠️, e só valem depois de confirmadas.
+
+## Decisões do usuário
+- ✅ **Gênero:** city builder com colony sim, em um Brasil colonial e com clima cozy (the user, 2026-12-24).
+- ✅ **Escravidão e povos indígenas:** o jogo não trata desses assuntos. As etnias continuam presentes entre os moradores (the user, 2026-12-24).
+- ✅ **Lugar:** a cidade nasce ao lado da praia onde as naus chegam, na foz de um rio. O mar tem ondas baixas que quebram com espuma branca (core-08 e core-14) (the user, 2026-12-24).
+- ✅ **Começo:** barracas simples, o mais perto possível da história (the user, 2026-12-24).
+- ✅ **Evolução:** a arquitetura muda à vista conforme o player avança, com a referência visual de Civilization (the user, 2026-12-24).
+- ✅ **Recursos:** é preciso coletar para manter a cidade (fazendas, madeira, mineração e outros), e mais ainda com a chegada de navios e o nascimento de crianças (the user, 2026-12-24).
 
 ## Behavior
-Ideias trazidas pelo usuário em 2026-12-23:
+Ideias trazidas pelo usuário em 2026-12-23 e 2026-12-24:
 
 **Loop**, com referência em Town to City:
-1. Os primeiros navegantes chegam e vivem em acampamentos ou casas simples.
+1. Os primeiros navegantes chegam e vivem em barracas na praia.
 2. Novos moradores chegam e trazem a arquitetura portuguesa.
 3. Os moradores têm filhos, e a infraestrutura precisa sustentar a população.
 4. Arquitetura e materiais evoluem juntos, até cidades maiores.
@@ -37,15 +45,16 @@ Pequenos marcos liberam novos moradores, construções e decorações. Os morado
 - A definir com o loop.
 
 ## Open defaults
+- ⚠️ **Lugar real ou inventado?** Recomendação: inventado, inspirado no Brasil colonial.
 - ⚠️ **Readaptação:** é livre e imediata, ou tem custo, espera ou incômodo para o morador?
-- ⚠️ **Pontos negativos:** quais existem em um jogo cozy? Alguém pode ir embora? Existe como perder?
-- ⚠️ **Progressão histórica:** quais Épocas existem, que período cobrem e o que muda em cada uma? Casas antigas evoluem sozinhas?
-- ⚠️ **Economia:** há dinheiro ou recursos, ou só marcos e pedidos?
-- ⚠️ **Moradores:** são indivíduos com nome e família ou uma população geral?
+- ⚠️ **Pontos negativos:** quais existem em um jogo cozy? Alguém pode ir embora? Existe como perder? Recomendação: não há derrota nem morte por fome; a falta freia o crescimento.
+- ⚠️ **Progressão histórica:** quais Épocas existem, que período cobrem e o que muda em cada uma? Casas antigas evoluem sozinhas? Recomendação: quatro etapas (Desembarque, Arraial, Vila e Cidade), casa por casa, e o player pode manter uma casa antiga.
+- ⚠️ **Economia:** além dos recursos, há dinheiro? Quais recursos e cadeias existem? Recomendação: trocas com as naus, sem moeda no começo, e cadeias de até três passos.
+- ⚠️ **Moradores:** são indivíduos com nome e família ou uma população geral? Recomendação: famílias com nome.
 - ⚠️ **Obra:** quanto tempo leva, o que acontece sem construtores livres e se mudar uma casa pronta também vira obra?
 - ⚠️ **Fazendas:** como as adições são marcadas e o que cada uma produz?
-- ⚠️ **Tempo:** o ciclo de dia e noite corre sozinho? Em que ritmo? Há estações?
-- ⚠️ **Clima:** o que muda o vento e traz uma tempestade? Ela tem chuva e raios? É só visual ou afeta a cidade e os moradores?
+- ⚠️ **Tempo:** o ciclo de dia e noite corre sozinho? Em que ritmo? Há estações? Recomendação: chuva e seca.
+- ⚠️ **Clima:** o que muda o vento e traz uma tempestade? Ela tem chuva e raios? É só visual ou afeta a cidade e os moradores? Recomendação: avisa antes e pausa a pesca e as obras, sem destruir casas.
 - ⚠️ **Controle sobre a casa:** o que o player escolhe à mão além de "outra versão"?
 - ⚠️ **Outras câmeras:** só maquete, ou também um passeio na altura da rua?
 - ⚠️ **Escultura do terreno:** entra no jogo, e com que limite?

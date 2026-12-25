@@ -4,6 +4,8 @@ O que é vivo no mundo se move como em um jogo de pixel art: em um tick, cada vo
 
 A água usa a regra de um jogo de Falling Sand com a gravidade "deitada": cada grão de água tenta andar uma casa na direção da correnteza; se estiver ocupada, tenta as casas vizinhas; se nenhuma servir, espera. Em uma queda, ele cai. O volume do rio é fixo, e o que se simula é a camada de cima.
 
+O mar segue o mesmo ritmo, mas quem manda é a onda, e não a correnteza: a superfície sobe ou desce uma casa por tick, e a espuma tomba e cai uma casa por tick (core-14).
+
 O movimento é só visual. Ele não entra em `VoxelWorld`, na cópia da luz indireta nem no save, que continuam derivados da descrição (ADR 0001).
 
 ## Opções consideradas
