@@ -166,6 +166,10 @@ pub struct Effects {
     /// Luz indireta e oclusão: só a cena de voxels tem (core-03).
     pub gi: bool,
     pub ao: bool,
+    /// O que se move, na cena `nature` (core-12).
+    pub grass: bool,
+    pub trees: bool,
+    pub water: bool,
 }
 
 impl Default for Effects {
@@ -176,6 +180,9 @@ impl Default for Effects {
             aa: true,
             gi: true,
             ao: true,
+            grass: true,
+            trees: true,
+            water: true,
         }
     }
 }

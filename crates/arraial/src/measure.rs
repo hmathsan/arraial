@@ -397,6 +397,9 @@ fn step(
         (effects.aa, "aa"),
         (effects.gi, "gi"),
         (effects.ao, "ao"),
+        (effects.grass, "grass"),
+        (effects.trees, "trees"),
+        (effects.water, "water"),
     ] {
         if !on {
             name += &format!("-without-{effect}");
@@ -485,7 +488,7 @@ fn report(
          gpu: {}\n\
          resolução: {WIDTH}x{HEIGHT}, vsync desligado\n\
          efeitos: sombras {}, depth of field {}, antialiasing (MSAA 4x) {}, \
-         luz indireta {}, oclusão {}\n\
+         luz indireta {}, oclusão {}, grama {}, árvores {}, água {}\n\
          quadros: {} em {COLLECT_SECS} s\n\
          gpu_frame: {}\n\
          cpu_total (main + render): {}\n\
@@ -511,6 +514,9 @@ fn report(
         on(effects.aa),
         on(effects.gi),
         on(effects.ao),
+        on(effects.grass),
+        on(effects.trees),
+        on(effects.water),
         run.interval.len(),
         stats(frame),
         stats(&total),

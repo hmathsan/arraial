@@ -1,14 +1,17 @@
 //! Arraial.
 //!
-//! `arraial [--scene <cena>]` abre o jogo;
-//! `arraial --measure <cena> [--without shadows|dof|aa|gi|ao]...` mede e grava um relatório.
+//! `arraial [--scene <cena>] [--wind calm|breeze|strong|storm]` abre o jogo;
+//! `arraial --measure <cena> [--wind <vento>]
+//! [--without shadows|dof|aa|gi|ao|grass|trees|water]...` mede e grava um relatório.
 
 mod builder;
 mod camera;
 mod knobs;
 mod measure;
+mod nature;
 mod scene;
 
+use arraial_voxel::{Weather, WindLevel};
 use bevy::prelude::*;
 
 use scene::{ReportLines, Scene, SceneReady};
@@ -43,18 +46,24 @@ const SCENES: &[Scene] = &[
         name: "drag",
         setup: scene::drag,
     },
+    Scene {
+        name: "nature",
+        setup: scene::nature,
+    },
 ];
 
 struct Args {
     scene: &'static Scene,
     measure: bool,
     effects: camera::Effects,
+    weather: Weather,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut name = "map".to_owned();
     let mut measure = false;
     let mut effects = camera::Effects::default();
+    let mut weather = Weather::default();
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(format!("falta o valor de {flag}"))?;
         match flag.as_str() {
@@ -66,12 +75,28 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 "aa" => effects.aa = false,
                 "gi" => effects.gi = false,
                 "ao" => effects.ao = false,
+                "grass" => effects.grass = false,
+                "trees" => effects.trees = false,
+                "water" => effects.water = false,
                 _ => {
                     return Err(format!(
-                        "efeito desconhecido: {value} (shadows, dof, aa, gi, ao)"
+                        "efeito desconhecido: {value} (shadows, dof, aa, gi, ao, grass, trees, water)"
                     ));
                 }
             },
+            "--wind" => {
+                weather.level = match value.as_str() {
+                    "calm" => WindLevel::Calm,
+                    "breeze" => WindLevel::Breeze,
+                    "strong" => WindLevel::Strong,
+                    "storm" => WindLevel::Storm,
+                    _ => {
+                        return Err(format!(
+                            "vento desconhecido: {value} (calm, breeze, strong, storm)"
+                        ));
+                    }
+                }
+            }
             _ => return Err(format!("argumento desconhecido: {flag}")),
         }
     }
@@ -86,6 +111,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         scene,
         measure,
         effects,
+        weather,
     })
 }
 
@@ -117,6 +143,7 @@ fn main() -> AppExit {
     )
     .add_plugins(camera::CameraPlugin)
     .insert_resource(args.effects)
+    .insert_resource(args.weather)
     .insert_resource(SceneReady(true))
     .init_resource::<ReportLines>();
     (args.scene.setup)(&mut app);
@@ -127,7 +154,7 @@ fn main() -> AppExit {
         });
     } else {
         app.add_plugins((camera::input_plugin, builder::input_plugin))
-            .add_systems(Update, scene::light_keys);
+            .add_systems(Update, (scene::light_keys, scene::weather_keys));
     }
     app.run()
 }
@@ -151,6 +178,7 @@ mod tests {
             "--without dof",
             "--x y",
             "--measure empty --without x",
+            "--scene nature --wind x",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

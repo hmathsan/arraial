@@ -414,3 +414,19 @@ fn mudar_knobs_com_o_jogo_aberto_tem_efeito() {
         );
     }
 }
+
+#[test]
+fn o_que_e_posto_a_mao_fica_por_cima_do_que_o_gerador_escreve() {
+    let mut commands_queue = bevy::ecs::world::CommandQueue::default();
+    let ecs = World::new();
+    let mut commands = Commands::new(&mut commands_queue, &ecs);
+    let mut world = VoxelWorld::default();
+    let (tree, hole) = (IVec3::new(-3, 40, 5), IVec3::new(1, 0, 1));
+    world.set_overlay(vec![(tree, 14), (hole, 0)]);
+    for size in [16, 32] {
+        world.reset(&mut commands, size);
+        assert_eq!(world.get(tree), 14, "vale mesmo onde o gerador não escreve");
+        world.set_chunk(IVec3::ZERO, vec![1; (size * size * size) as usize]);
+        assert_eq!((world.get(hole), world.get(hole + IVec3::X)), (0, 1));
+    }
+}

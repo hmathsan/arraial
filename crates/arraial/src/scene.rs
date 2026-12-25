@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use arraial_map::{Action, HouseKnobs, LotKnobs, Map, MapKnobs, Stroke, WorksKnobs};
 use arraial_voxel::{
-    GiKnobs, GiStats, GiSwitch, LodFocus, VoxelKnobs, VoxelPlugin, VoxelStats, setup_test_scene,
+    GiKnobs, GiStats, GiSwitch, LodFocus, MotionKnobs, MotionStats, MotionSwitch, VoxelKnobs,
+    VoxelPlugin, VoxelStats, VoxelWorld, Weather, WindLevel, setup_test_scene,
 };
 use bevy::prelude::*;
 
@@ -113,10 +114,81 @@ pub fn lots(app: &mut App) {
 
 /// As mesmas Ruas com cerca de 20 casas em Lotes de tamanhos e formas variados (core-06).
 pub fn village(app: &mut App) {
-    streets(app);
+    map(app);
     let knobs = app.world().resource::<LotKnobs>().clone();
-    let map = &mut *app.world_mut().resource_mut::<Map>();
-    fill_lots(map, &knobs, 22, &[]);
+    build_village(&mut app.world_mut().resource_mut::<Map>(), &knobs);
+}
+
+pub(crate) fn build_village(map: &mut Map, knobs: &LotKnobs) {
+    draw_streets(map);
+    fill_lots(map, knobs, 22, &[]);
+}
+
+/// A vila com grama, árvores e um trecho de rio que se movem: a medição da core-12.
+pub fn nature(app: &mut App) {
+    village(app);
+    app.add_plugins(
+        KnobsPlugin::<MotionKnobs>::new("assets/config/motion.ron")
+            .validated(MotionKnobs::validate),
+    );
+    let effects = *app.world().resource::<Effects>();
+    let weather = *app.world().resource::<Weather>();
+    app.insert_resource(MotionSwitch {
+        grass: effects.grass,
+        trees: effects.trees,
+        water: effects.water,
+    });
+    let (nature, voxels) = crate::nature::village(app.world().resource::<Map>());
+    app.world_mut()
+        .resource_mut::<VoxelWorld>()
+        .set_overlay(voxels);
+    app.insert_resource(nature)
+        .add_systems(PostUpdate, report_motion);
+    info!("vento: {:?}", weather.level);
+}
+
+/// Teclas do playtest da core-12: 5 a 8 escolhem o vento, da calmaria à tempestade; vírgula e ponto
+/// deixam tudo mais lento ou mais rápido.
+/// ponytail: provisório; quem muda o tempo no jogo é a design-01.
+pub fn weather_keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>) {
+    for (key, level) in [
+        (KeyCode::Digit5, WindLevel::Calm),
+        (KeyCode::Digit6, WindLevel::Breeze),
+        (KeyCode::Digit7, WindLevel::Strong),
+        (KeyCode::Digit8, WindLevel::Storm),
+    ] {
+        if keys.just_pressed(key) {
+            weather.level = level;
+            info!("vento: {level:?}");
+        }
+    }
+    let step = i32::from(keys.just_pressed(KeyCode::Period))
+        - i32::from(keys.just_pressed(KeyCode::Comma));
+    if step != 0 {
+        weather.speed = (weather.speed + step as f32 * 0.25).clamp(0.25, 2.0);
+        info!("velocidade do movimento: {:.0}%", weather.speed * 100.0);
+    }
+}
+
+fn report_motion(stats: Res<MotionStats>, weather: Res<Weather>, mut lines: ResMut<ReportLines>) {
+    if stats.tick_ms.is_empty() || !stats.is_changed() {
+        return;
+    }
+    let mut ms = stats.tick_ms.clone();
+    ms.sort_by(f32::total_cmp);
+    let at = |part: usize| ms[(ms.len() * part / 100).min(ms.len() - 1)];
+    lines.0.insert(
+        "movimento_tick (mediana/p95, fora do quadro)".into(),
+        format!("{:.2} / {:.2} ms, {} ticks", at(50), at(95), ms.len()),
+    );
+    let mib = stats.bytes as f64 / (1024.0 * 1024.0);
+    lines.0.insert(
+        "movimento".into(),
+        format!(
+            "vento {:?}, {} voxels de grama, {} folhas, {} casas de água, {mib:.1} MiB",
+            weather.level, stats.grass, stats.leaves, stats.water
+        ),
+    );
 }
 
 /// Pinta Lotes na beira das Ruas até haver `count`, do meio do mapa para fora. Com um caminho livre
@@ -382,7 +454,6 @@ fn spawn_empty(
 #[cfg(test)]
 mod tests {
     use arraial_map::Works;
-    use arraial_voxel::VoxelWorld;
 
     use super::*;
 

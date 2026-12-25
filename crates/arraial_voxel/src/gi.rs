@@ -427,7 +427,7 @@ impl GiGrid {
 }
 
 /// Escrita parcial em uma textura ou buffer que já existe na placa.
-enum Upload {
+pub(crate) enum Upload {
     Texture {
         image: AssetId<Image>,
         origin: IVec3,
@@ -444,7 +444,7 @@ enum Upload {
 
 /// Fila de escritas, partilhada com o mundo de render.
 #[derive(Resource, Clone, Default)]
-struct Uploads(Arc<Mutex<Vec<Upload>>>);
+pub(crate) struct Uploads(pub(crate) Arc<Mutex<Vec<Upload>>>);
 
 /// O que o mundo de render precisa a cada quadro.
 #[derive(Resource, Clone, Default, ExtractResource)]
@@ -504,7 +504,7 @@ fn texture(images: &mut Assets<Image>, size: IVec3, format: TextureFormat) -> Ha
 
 /// Leva as mudanças do mundo para a cópia grosseira e monta os parâmetros do quadro.
 #[allow(clippy::too_many_arguments)]
-fn update_gi(
+pub(crate) fn update_gi(
     knobs: Res<GiKnobs>,
     voxel_knobs: Res<VoxelKnobs>,
     switch: Res<GiSwitch>,

@@ -19,6 +19,16 @@ struct Material {
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var coverage: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var coverage_sampler: sampler;
 
+// O movimento (core-12) traz as cores do rio em uma textura, uma casa por texel.
+@if(MOTION)
+struct MotionParams {
+    river: vec2<i32>,
+}
+@if(MOTION)
+@group(constants::MATERIAL_BIND_GROUP) @binding(115) var grains: texture_2d<u32>;
+@if(MOTION)
+@group(constants::MATERIAL_BIND_GROUP) @binding(116) var<uniform> motion: MotionParams;
+
 fn hash(cell: vec3<i32>) -> f32 {
     let c = bitcast<vec3<u32>>(cell);
     var h = c.x * 374761393u + c.y * 668265263u + c.z * 2147483647u;
@@ -134,7 +144,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     cell[(axis + 1u) % 3u] = i32(floor(in.uv.x));
     cell[(axis + 2u) % 3u] = i32(floor(in.uv.y));
 
-    let material = table[min(code / 4u, 31u)];
+    var id = min(code / 4u, 31u);
+@if(MOTION) {
+    if id == 31u {
+        id = textureLoad(grains, cell.xz - motion.river, 0).r;
+    }
+}
+    let material = table[id];
     var color = material.color.rgb;
     if hash(cell.yzx + vec3<i32>(17, 31, 47)) < material.color2.w {
         color = material.color2.rgb;
