@@ -467,6 +467,15 @@ pub struct Stroke {
     brush: bool,
 }
 
+impl From<Vec<u32>> for Stroke {
+    fn from(cells: Vec<u32>) -> Self {
+        Self {
+            cells,
+            ..Self::default()
+        }
+    }
+}
+
 impl Stroke {
     /// Traçado de apagar e de pintar Lotes: vale cada Célula por onde o cursor passou.
     pub fn brush() -> Self {

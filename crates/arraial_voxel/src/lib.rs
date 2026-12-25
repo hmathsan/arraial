@@ -3,6 +3,8 @@
 //! Fronteira com o app (`arraial`): este crate não conhece a câmera nem arquivos. O app escreve
 //! [`LodFocus`] a cada quadro, troca [`VoxelKnobs`] quando o arquivo muda e lê [`VoxelStats`].
 
+use std::time::Instant;
+
 use bevy::asset::{AssetPath, embedded_asset, embedded_path};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -61,6 +63,8 @@ pub struct VoxelKnobs {
     pub hysteresis: f32,
     /// Pedaços refeitos por quadro.
     pub remesh_per_frame: u32,
+    /// Tempo por quadro para isso, em milissegundos: o que não couber fica para o próximo.
+    pub remesh_ms: f32,
     /// O id do material é a posição na lista, a partir de 1.
     pub materials: Vec<MaterialKnobs>,
 }
@@ -83,6 +87,7 @@ impl Default for VoxelKnobs {
             lod_distances: [170.0, 340.0],
             hysteresis: 3.0,
             remesh_per_frame: 16,
+            remesh_ms: 2.0,
             materials: vec![
                 two(0x6f9440, 0x5f8636, 0.5), // 1 grama
                 m(0x5f8636),                  // 2 grama escura
@@ -134,6 +139,7 @@ impl VoxelKnobs {
             lod_distances: [near, finite(self.lod_distances[1], 340.0).max(near)],
             hysteresis: finite(self.hysteresis, 0.0).max(0.0),
             remesh_per_frame: self.remesh_per_frame.clamp(1, 4096),
+            remesh_ms: finite(self.remesh_ms, 2.0).max(0.0),
             materials,
         }
     }
@@ -280,6 +286,16 @@ impl VoxelWorld {
         self.chunks.entry(coord).or_default().voxels = voxels;
         self.dirty.insert(coord);
         self.changed.insert(coord);
+    }
+
+    /// Os `count` pedaços de uma fila mais próximos de `focus`.
+    fn nearest(&self, queue: &HashSet<IVec3>, focus: Vec3, count: usize) -> Vec<IVec3> {
+        let size = self.chunk_size as f32 * VOXEL;
+        let far = |c: IVec3| ((c.as_vec3() + 0.5) * size).distance_squared(focus);
+        let mut queue: Vec<IVec3> = queue.iter().copied().collect();
+        queue.sort_unstable_by_key(|&c| (far(c).to_bits(), c.to_array()));
+        queue.truncate(count);
+        queue
     }
 
     /// Pedaço com uma camada de vizinhos em volta, para o malhador.
@@ -458,7 +474,7 @@ fn update_lod(
     }
 }
 
-/// Refaz até `remesh_per_frame` pedaços, os mais próximos primeiro.
+/// Refaz até `remesh_per_frame` pedaços, os mais próximos primeiro, enquanto houver tempo.
 fn remesh(
     mut commands: Commands,
     knobs: Res<VoxelKnobs>,
@@ -470,32 +486,30 @@ fn remesh(
     if world.dirty.is_empty() {
         return;
     }
-    let budget = knobs.sanitized().remesh_per_frame as usize;
+    let start = Instant::now();
+    let knobs = knobs.sanitized();
     let n = world.chunk_size;
-    let mut queue: Vec<(u32, [i32; 3])> = world
-        .dirty
-        .iter()
-        .map(|&c| {
-            let center = (c.as_vec3() + 0.5) * n as f32 * VOXEL;
-            (center.distance_squared(focus.0).to_bits(), c.to_array())
-        })
-        .collect();
-    queue.sort_unstable();
-    queue.truncate(budget);
+    let queue = world.nearest(&world.dirty, focus.0, knobs.remesh_per_frame as usize);
 
     let shared = &*world;
-    let built = ComputeTaskPool::get_or_init(default).scope(|scope| {
-        for &(_, coord) in &queue {
-            let coord = IVec3::from_array(coord);
-            scope.spawn(async move {
-                let level = shared.chunks.get(&coord).and_then(|c| c.level).unwrap_or(0);
-                let quads = shared.quads(coord, level);
-                let mesh = (!quads.is_empty())
-                    .then(|| build_mesh(&quads, coord * n, 1 << level, Vec3::ZERO));
-                (coord, quads.len(), mesh)
-            });
+    let pool = ComputeTaskPool::get_or_init(default);
+    let mut built = Vec::new();
+    for wave in queue.chunks(pool.thread_num().max(1)) {
+        built.extend(pool.scope(|scope| {
+            for &coord in wave {
+                scope.spawn(async move {
+                    let level = shared.chunks.get(&coord).and_then(|c| c.level).unwrap_or(0);
+                    let quads = shared.quads(coord, level);
+                    let mesh = (!quads.is_empty())
+                        .then(|| build_mesh(&quads, coord * n, 1 << level, Vec3::ZERO));
+                    (coord, quads.len(), mesh)
+                });
+            }
+        }));
+        if start.elapsed().as_secs_f32() * 1000.0 >= knobs.remesh_ms {
+            break;
         }
-    });
+    }
 
     for (coord, faces, mesh) in built {
         world.dirty.remove(&coord);

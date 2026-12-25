@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use arraial_voxel::{GROUND_BOTTOM, VOXEL};
 use bevy::prelude::*;
@@ -251,21 +252,149 @@ impl House {
     }
 }
 
+/// As plantas de cada Lote e o resumo do que gerou cada uma.
+type Plans = BTreeMap<u32, (u64, Arc<Plan>)>;
+
 /// As Construções de todos os Lotes. É só um resultado guardado: sai inteiro do [`Map`].
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Town {
     knobs: Option<HouseKnobs>,
-    plans: BTreeMap<u32, (u64, Plan)>,
-    houses: BTreeMap<u32, (u64, House)>,
+    plans: Plans,
+    houses: BTreeMap<u32, Standing>,
+}
+
+/// Uma Construção no mundo, pronta ou subindo.
+#[derive(Clone, Debug)]
+struct Standing {
+    /// Resumo da descrição que a gerou.
+    key: u64,
+    house: Arc<House>,
+    rising: Option<Rising>,
+}
+
+/// Uma Construção que sobe no lugar da anterior, ou do Lote vazio.
+#[derive(Clone, Debug)]
+struct Rising {
+    /// 0 a 1. Hoje quem o avança é o tempo; os construtores da design-01 poderão avançá-lo.
+    progress: f32,
+    /// Continua no lugar acima da altura já montada.
+    old: Option<(u64, Arc<House>)>,
+}
+
+impl Standing {
+    /// Até que altura a casa nova já aparece, em voxels.
+    fn cut(&self) -> i32 {
+        let Some(rising) = &self.rising else {
+            return i32::MAX;
+        };
+        let old = rising.old.as_ref().map_or(&self.house, |(_, old)| old);
+        let from = self.house.floor.min(old.floor) - BURIED;
+        let to = self.house.top.max(old.top);
+        from + ((to - from) as f32 * rising.progress).ceil() as i32
+    }
+
+    /// Tudo que ela pode ocupar, contando a casa que ainda sai.
+    fn area(&self) -> Area {
+        let (lo, hi) = self.house.area();
+        match &self.rising {
+            Some(Rising {
+                old: Some((_, old)),
+                ..
+            }) => (lo.min(old.area().0), hi.max(old.area().1)),
+            _ => (lo, hi),
+        }
+    }
+}
+
+/// Altura abaixo do piso de onde uma casa começa a subir: a parte enterrada não se vê.
+const BURIED: i32 = 10;
+
+/// O que uma [`Town`] precisa ter para um [`Map`]: as plantas prontas e o resumo de cada casa.
+#[derive(Debug)]
+pub(crate) struct Survey {
+    plans: Plans,
+    keys: BTreeMap<u32, u64>,
+    around: BTreeMap<u32, Vec<u32>>,
+}
+
+impl Survey {
+    /// Aproveita de `plans` as plantas que não mudaram. `each` faz as que faltam.
+    fn new(
+        map: &Map,
+        knobs: &HouseKnobs,
+        mut plans: Plans,
+        each: impl FnOnce(&[u32], &(dyn Fn(u32) -> Plan + Sync)) -> Vec<(u32, Plan)>,
+    ) -> Self {
+        let keys: BTreeMap<u32, u64> = map.lots().keys().map(|&l| (l, map.lot_key(l))).collect();
+        plans.retain(|lot, (key, _)| keys.get(lot) == Some(key));
+        let missing: Vec<u32> = keys
+            .keys()
+            .copied()
+            .filter(|lot| !plans.contains_key(lot))
+            .collect();
+        for (lot, plan) in each(&missing, &|lot| map.plan(knobs, lot)) {
+            plans.insert(lot, (keys[&lot], Arc::new(plan)));
+        }
+        let around: BTreeMap<u32, Vec<u32>> = plans
+            .iter()
+            .map(|(&lot, (_, plan))| {
+                let site = lot_site(plan.raster);
+                let near = plans.iter().filter(|(_, (_, other))| {
+                    let r = other.raster;
+                    site.min.cmplt(r.min + r.size).all() && r.min.cmplt(site.min + site.size).all()
+                });
+                (lot, near.map(|(&l, _)| l).collect())
+            })
+            .collect();
+        let keys = around
+            .iter()
+            .map(|(&lot, near)| {
+                let mut hasher = DefaultHasher::new();
+                (lot, keys[&lot]).hash(&mut hasher);
+                for other in near {
+                    (other, keys[other]).hash(&mut hasher);
+                }
+                (lot, hasher.finish().max(1))
+            })
+            .collect();
+        Self {
+            plans,
+            keys,
+            around,
+        }
+    }
+
+    /// O mesmo, em uma thread só, para não disputar com o quadro.
+    pub fn in_background(map: &Map, knobs: &HouseKnobs, plans: Plans) -> Self {
+        Self::new(map, knobs, plans, |lots, make| {
+            lots.iter().map(|&lot| (lot, make(lot))).collect()
+        })
+    }
+
+    pub fn key(&self, lot: u32) -> Option<u64> {
+        self.keys.get(&lot).copied()
+    }
+
+    /// Meio da planta, em voxels.
+    pub fn center(&self, lot: u32) -> IVec2 {
+        let raster = self.plans[&lot].1.raster;
+        raster.min + raster.size / 2
+    }
+
+    pub fn house(&self, map: &Map, knobs: &HouseKnobs, lot: u32) -> House {
+        let near = self.around[&lot].iter();
+        let plans = near.map(|&l| (l, &*self.plans[&l].1)).collect();
+        map.house(knobs, lot, &plans)
+    }
 }
 
 impl Town {
     pub fn houses(&self) -> impl Iterator<Item = (u32, &House)> {
-        self.houses.iter().map(|(&id, (_, house))| (id, house))
+        self.houses.iter().map(|(&id, s)| (id, &*s.house))
     }
 
     pub fn house(&self, lot: u32) -> Option<&House> {
-        self.houses.get(&lot).map(|(_, house)| house)
+        self.houses.get(&lot).map(|s| &*s.house)
     }
 
     #[cfg(test)]
@@ -273,70 +402,145 @@ impl Town {
         &self.plans[&lot].1
     }
 
-    /// Refaz as Construções cuja descrição mudou e devolve as áreas afetadas.
+    pub(crate) fn plans(&self) -> Plans {
+        self.plans.clone()
+    }
+
+    /// As casas que passam por uma área, cada uma com a altura em que começa e a em que para de
+    /// aparecer: onde uma sobe no lugar de outra, as duas dividem a coluna.
+    pub(crate) fn within(&self, (min, max): Area) -> Vec<(&House, i32, i32)> {
+        let mut parts = Vec::new();
+        for standing in self.houses.values() {
+            let cut = standing.cut();
+            let old = standing.rising.as_ref().and_then(|r| r.old.as_ref());
+            parts.push((&*standing.house, i32::MIN, cut));
+            parts.extend(old.map(|(_, old)| (&**old, cut, i32::MAX)));
+        }
+        parts.retain(|(house, ..)| {
+            let (lo, hi) = house.area();
+            lo.cmplt(max).all() && hi.cmpgt(min).all()
+        });
+        parts
+    }
+
+    /// Refaz de uma vez as Construções cuja descrição mudou e devolve as áreas afetadas.
     pub fn update(&mut self, map: &Map, knobs: &HouseKnobs) -> Vec<Area> {
         if self.knobs.as_ref() != Some(knobs) {
             self.knobs = Some(knobs.clone());
             self.plans.clear();
-            for (key, _) in self.houses.values_mut() {
-                *key = 0;
+            for standing in self.houses.values_mut() {
+                standing.key = 0;
             }
         }
-        let keys: BTreeMap<u32, u64> = map.lots().keys().map(|&l| (l, map.lot_key(l))).collect();
-        self.plans
-            .retain(|lot, (key, _)| keys.get(lot) == Some(key));
-        let missing: Vec<u32> = keys
-            .keys()
-            .copied()
-            .filter(|lot| !self.plans.contains_key(lot))
-            .collect();
-        for (lot, plan) in parallel(&missing, |lot| map.plan(knobs, lot)) {
-            self.plans.insert(lot, (keys[&lot], plan));
-        }
-
-        let mut areas = Vec::new();
-        self.houses.retain(|lot, (_, house)| {
-            let keep = keys.contains_key(lot);
-            if !keep {
-                areas.push(house.area());
-            }
-            keep
+        let survey = Survey::new(map, knobs, std::mem::take(&mut self.plans), |lots, make| {
+            parallel(lots, make)
         });
-        let around: BTreeMap<u32, BTreeMap<u32, &Plan>> = keys
-            .keys()
-            .map(|&lot| {
-                let mine = self.plans[&lot].1.raster;
-                let near = self.plans.iter().filter(|(_, (_, other))| {
-                    let r = other.raster;
-                    lot_site(mine).min.cmplt(r.min + r.size).all()
-                        && r.min.cmplt(lot_site(mine).min + lot_site(mine).size).all()
-                });
-                (lot, near.map(|(&l, (_, plan))| (l, plan)).collect())
-            })
-            .collect();
-        let full: BTreeMap<u32, u64> = around
-            .iter()
-            .map(|(&lot, near)| {
-                let mut hasher = DefaultHasher::new();
-                (lot, keys[&lot]).hash(&mut hasher);
-                for other in near.keys() {
-                    (other, keys[other]).hash(&mut hasher);
-                }
-                (lot, hasher.finish().max(1))
-            })
-            .collect();
-        let stale: Vec<u32> = full
-            .iter()
-            .filter(|(lot, key)| self.houses.get(lot).is_none_or(|(old, _)| old != *key))
-            .map(|(&lot, _)| lot)
-            .collect();
-        for (lot, house) in parallel(&stale, |lot| map.house(knobs, lot, &around[&lot])) {
-            areas.push(house.area());
-            if let Some((_, old)) = self.houses.insert(lot, (full[&lot], house)) {
-                areas.push(old.area());
-            }
+        let mut areas = self.clear_removed(map);
+        for standing in self.houses.values_mut() {
+            areas.extend(standing.rising.is_some().then(|| standing.area()));
+            standing.rising = None;
         }
+        let stale = self.stale(&survey);
+        for (lot, house) in parallel(&stale, |lot| survey.house(map, knobs, lot)) {
+            areas.push(house.area());
+            let standing = Standing {
+                key: survey.keys[&lot],
+                house: Arc::new(house),
+                rising: None,
+            };
+            areas.extend(self.houses.insert(lot, standing).map(|old| old.area()));
+        }
+        self.plans = survey.plans;
         areas
+    }
+
+    /// Tira as casas dos Lotes que não existem mais.
+    pub(crate) fn clear_removed(&mut self, map: &Map) -> Vec<Area> {
+        let gone = |lot: &u32| !map.lots().contains_key(lot);
+        self.houses
+            .extract_if(.., |lot, _| gone(lot))
+            .map(|(_, standing)| standing.area())
+            .collect()
+    }
+
+    /// Passa a valer um levantamento novo.
+    pub(crate) fn adopt(&mut self, survey: &Survey) {
+        self.plans = survey.plans.clone();
+    }
+
+    /// Os Lotes cuja casa falta ou ficou velha.
+    pub(crate) fn stale(&self, survey: &Survey) -> Vec<u32> {
+        let keys = survey.keys.iter();
+        keys.filter(|(lot, key)| self.houses.get(lot).is_none_or(|s| s.key != **key))
+            .map(|(&lot, _)| lot)
+            .collect()
+    }
+
+    /// Se a casa que está saindo é justo a pedida, volta a ela sem gerar nada.
+    pub(crate) fn restore(&mut self, lot: u32, key: u64) -> Option<Area> {
+        let standing = self.houses.get_mut(&lot)?;
+        let old = standing.rising.as_ref()?.old.as_ref()?;
+        if old.0 != key {
+            return None;
+        }
+        let area = standing.area();
+        (standing.key, standing.house) = old.clone();
+        standing.rising = None;
+        Some(area)
+    }
+
+    /// Começa a montar uma casa. Uma que já subia continua da altura em que estava, com o desenho
+    /// novo: mudanças seguidas não a fazem recomeçar.
+    pub(crate) fn raise(&mut self, lot: u32, key: u64, house: House) -> Vec<(Area, i32, i32)> {
+        let Some(standing) = self.houses.get_mut(&lot) else {
+            let standing = Standing {
+                key,
+                house: Arc::new(house),
+                rising: Some(Rising {
+                    progress: 0.0,
+                    old: None,
+                }),
+            };
+            let part = (standing.area(), i32::MIN, standing.cut());
+            self.houses.insert(lot, standing);
+            return vec![part];
+        };
+        let old_key = std::mem::replace(&mut standing.key, key);
+        if *standing.house == house {
+            return vec![];
+        }
+        let before = (standing.area(), i32::MIN, i32::MAX);
+        let old = std::mem::replace(&mut standing.house, Arc::new(house));
+        if standing.rising.is_some() {
+            return vec![before, (standing.area(), i32::MIN, i32::MAX)];
+        }
+        standing.rising = Some(Rising {
+            progress: 0.0,
+            old: Some((old_key, old)),
+        });
+        vec![(standing.area(), i32::MIN, standing.cut())]
+    }
+
+    /// Avança as casas que sobem e devolve o que mudou: a área e as alturas, em voxels.
+    pub(crate) fn rise(&mut self, step: f32) -> Vec<(Area, i32, i32)> {
+        let mut changed = Vec::new();
+        for standing in self.houses.values_mut() {
+            let (from, area) = (standing.cut(), standing.area());
+            let Some(rising) = &mut standing.rising else {
+                continue;
+            };
+            rising.progress += step;
+            if rising.progress >= 1.0 {
+                standing.rising = None;
+            }
+            changed.push((area, from, standing.cut()));
+        }
+        changed
+    }
+
+    /// Quantas casas ainda sobem.
+    pub(crate) fn rising(&self) -> usize {
+        self.houses.values().filter(|s| s.rising.is_some()).count()
     }
 }
 

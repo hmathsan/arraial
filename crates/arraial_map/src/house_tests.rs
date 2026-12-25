@@ -5,7 +5,7 @@ use crate::noise::Rng;
 use crate::tests::{SEEDS, random_lot, random_stroke};
 
 /// Um mapa com Ruas e Lotes aleatórios, muitos deles vizinhos na mesma Rua.
-fn town(seed: u32, knobs: &HouseKnobs) -> (Map, Town) {
+pub(crate) fn town(seed: u32, knobs: &HouseKnobs) -> (Map, Town) {
     let mut map = Map::new(MapKnobs { seed, ..default() });
     let mut rng = Rng::new(seed, 81);
     for _ in 0..3 {

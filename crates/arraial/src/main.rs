@@ -39,6 +39,10 @@ const SCENES: &[Scene] = &[
         name: "village",
         setup: scene::village,
     },
+    Scene {
+        name: "drag",
+        setup: scene::drag,
+    },
 ];
 
 struct Args {

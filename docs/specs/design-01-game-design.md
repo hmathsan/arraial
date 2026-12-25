@@ -34,6 +34,8 @@ Pequenos marcos liberam novos moradores, construções e decorações. Os morado
 
 **Clima** (ideia de 2026-12-24): ventos variados e tempestades. O core já entrega o vento em quatro forças, da calmaria à tempestade (core-12).
 
+**Obra** (ideia de 2026-12-24): o player marca o espaço e, em vez da casa pronta, aparece no chão uma zona de construção, com madeiras de apoio e um esqueleto provisório. Quando houver NPCs, os construtores chegam e erguem a casa, e dá para vê-la subir de baixo para cima até ficar pronta. O core já monta a casa de baixo para cima, comandada por um progresso de 0 a 100% (core-07); falta o resto.
+
 **Tipos de Construção previstos:** acampamento, fazenda e sobrado, depois da casa térrea.
 
 ## Edge cases
@@ -49,6 +51,7 @@ Pequenos marcos liberam novos moradores, construções e decorações. Os morado
 - ⚠️ **Progressão histórica:** quais Épocas existem, que período cobrem e o que muda em cada uma? Casas antigas evoluem sozinhas? Recomendação: quatro etapas (Desembarque, Arraial, Vila e Cidade), casa por casa, e o player pode manter uma casa antiga.
 - ⚠️ **Economia:** além dos recursos, há dinheiro? Quais recursos e cadeias existem? Recomendação: trocas com as naus, sem moeda no começo, e cadeias de até três passos.
 - ⚠️ **Moradores:** são indivíduos com nome e família ou uma população geral? Recomendação: famílias com nome.
+- ⚠️ **Obra:** quanto tempo leva, o que acontece sem construtores livres e se mudar uma casa pronta também vira obra?
 - ⚠️ **Fazendas:** como as adições são marcadas e o que cada uma produz?
 - ⚠️ **Tempo:** o ciclo de dia e noite corre sozinho? Em que ritmo? Há estações? Recomendação: chuva e seca.
 - ⚠️ **Clima:** o que muda o vento e traz uma tempestade? Ela tem chuva e raios? É só visual ou afeta a cidade e os moradores? Recomendação: avisa antes e pausa a pesca e as obras, sem destruir casas.
