@@ -271,18 +271,25 @@ fn sem_oscilacao_com_a_camera_parada_no_limite() {
 fn orcamento_por_quadro_e_respeitado() {
     let mut app = app();
     let mut world = VoxelWorld::new(N as u32);
+    world.set_chunk(IVec3::new(0, 2, 0), filled(N, |_| 1));
+    app.insert_resource(world);
+    // Só depois de a cidade aparecer pela primeira vez.
+    app.update();
+    app.update();
+    let mut world = app.world_mut().resource_mut::<VoxelWorld>();
     for x in 0..10 {
         world.set_chunk(IVec3::new(x * 2, 0, 0), filled(N, |_| 1));
     }
-    app.insert_resource(world);
-    app.world_mut()
-        .resource_mut::<VoxelKnobs>()
-        .remesh_per_frame = 3;
-    for pending in [7, 4, 1, 0] {
+    let mut knobs = app.world_mut().resource_mut::<VoxelKnobs>();
+    knobs.remesh_per_frame = 3;
+    let mut pending = 10;
+    while pending > 0 {
         app.update();
         let stats = *app.world().resource::<VoxelStats>();
-        assert_eq!(stats.pending_chunks, pending);
-        assert_eq!(stats.faces, (10 - pending) * 6);
+        // As malhas vêm de segundo plano: um quadro pode não receber nenhuma.
+        assert!((pending.max(3) - 3..=pending).contains(&stats.pending_chunks));
+        pending = stats.pending_chunks;
+        assert_eq!(stats.faces, (11 - pending) * 6);
         assert_eq!(stats.mesh_bytes, stats.faces * (4 * 24 + 6 * 2));
     }
 }

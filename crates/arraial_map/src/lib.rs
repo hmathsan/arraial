@@ -25,6 +25,7 @@ use bevy::tasks::ComputeTaskPool;
 use serde::{Deserialize, Serialize};
 
 pub use grid::{AREA, Grid, HALF, MIN_WIDTH, Stroke};
+use house::Part;
 pub use house::{House, HouseKnobs, Opening, OpeningKind, Placed, Town};
 pub use lot::{Building, Era, Facade, Lot, LotKnobs, Outcome, Problem};
 pub use prop::{PROPS, Prop};
@@ -669,8 +670,14 @@ impl Map {
         let built = ComputeTaskPool::get_or_init(default).scope(|scope| {
             for &tile in &tiles {
                 scope.spawn(async move {
-                    let ground = self.columns(tile_raster(tile, n));
-                    self.tile(town, old, tile, &ground, (i32::MIN, i32::MAX))
+                    let raster = tile_raster(tile, n);
+                    let houses = town.within((raster.min, raster.min + n));
+                    let span = (i32::MIN, i32::MAX);
+                    let layers = layers(old, tile, &houses, span);
+                    let mut chunks = tile_chunks(tile, n, &self.columns(raster), &houses, &layers);
+                    // Descartar aqui o que não mudou poupa a thread principal.
+                    chunks.retain(|(coord, voxels)| !old.matches(*coord, voxels));
+                    chunks
                 });
             }
         });
@@ -679,71 +686,68 @@ impl Map {
         }
     }
 
-    /// Os pedaços de uma pilha que mudaram em relação a `old`, entre as alturas `span`. `ground` é
-    /// o chão dela, de [`Map::columns`].
-    fn tile(
-        &self,
-        town: &Town,
-        old: &VoxelWorld,
-        [tx, tz]: [i32; 2],
-        ground: &[(i32, u8)],
-        span: (i32, i32),
-    ) -> Vec<(IVec3, Vec<u8>)> {
-        let n = old.chunk_size();
-        let raster = tile_raster([tx, tz], n);
-        let houses = town.within((raster.min, raster.min + n));
-        let inside =
-            |p: IVec2| p.cmpge(IVec2::splat(-MAP)).all() && p.cmplt(IVec2::splat(MAP)).all();
-        // As camadas acima do relevo só existem onde há, ou havia, uma casa.
-        let terrain = (TOP - 1).div_euclid(n);
-        let top = houses.iter().map(|h| h.0.top).max().unwrap_or(0);
-        let layers =
-            (GROUND_BOTTOM.div_euclid(n)..=(house::CEILING - 1).div_euclid(n)).filter(|&ty| {
-                ty <= terrain
-                    || ty <= (top - 1).div_euclid(n)
-                    || old.contains(IVec3::new(tx, ty, tz))
-            });
-        layers
-            .filter(|ty| ty * n < span.1 && (ty + 1) * n > span.0)
-            .map(|ty| {
-                let base = ty * n;
-                let mut voxels = vec![0; (n * n * n) as usize];
-                for (i, &(top, material)) in ground.iter().enumerate() {
-                    let p = raster.point(i);
-                    if !inside(p) {
-                        continue;
-                    }
-                    let l = p - raster.min;
-                    let slot = |y: i32| (l.x + n * (y - base + n * l.y)) as usize;
-                    for y in GROUND_BOTTOM.max(base)..top.min(base + n) {
-                        voxels[slot(y)] = if y == top - 1 { material } else { EARTH };
-                    }
-                    // Primeiro o que é sólido em todas as casas, depois os beirais no que sobrou.
-                    for soft in [false, true] {
-                        let runs = houses.iter().flat_map(|&(house, from, to)| {
-                            house.column(p).iter().map(move |run| (run, from, to))
-                        });
-                        for (run, from, to) in runs.filter(|part| part.0.soft == soft) {
-                            for y in run.bottom.max(base).max(from)..run.top.min(base + n).min(to) {
-                                let voxel = &mut voxels[slot(y)];
-                                if !soft || *voxel == 0 {
-                                    *voxel = run.material;
-                                }
-                            }
-                        }
-                    }
-                }
-                (IVec3::new(tx, ty, tz), voxels)
-            })
-            // Descartar aqui o que não mudou poupa a thread principal.
-            .filter(|(coord, voxels)| !old.matches(*coord, voxels))
-            .collect()
-    }
-
     /// Escreve o mapa inteiro no mundo.
     pub fn voxelize_all(&self, town: &Town, world: &mut VoxelWorld) {
         self.voxelize(town, world, &[(IVec2::splat(-MAP), IVec2::splat(MAP))]);
     }
+}
+
+/// As camadas de uma pilha a escrever entre as alturas `span`: as do relevo, e as de cima só onde
+/// há, ou havia, uma casa.
+fn layers(old: &VoxelWorld, [tx, tz]: [i32; 2], houses: &[Part], span: (i32, i32)) -> Vec<i32> {
+    let n = old.chunk_size();
+    let terrain = (TOP - 1).div_euclid(n);
+    let top = houses.iter().map(|h| h.0.top).max().unwrap_or(0);
+    (GROUND_BOTTOM.div_euclid(n)..=(house::CEILING - 1).div_euclid(n))
+        .filter(|&ty| {
+            ty <= terrain || ty <= (top - 1).div_euclid(n) || old.contains(IVec3::new(tx, ty, tz))
+        })
+        .filter(|ty| ty * n < span.1 && (ty + 1) * n > span.0)
+        .collect()
+}
+
+/// Os pedaços de lado `n` das camadas `layers` de uma pilha. `ground` é o chão dela, de
+/// [`Map::columns`]. Não lê o mundo: pode rodar em segundo plano.
+fn tile_chunks(
+    [tx, tz]: [i32; 2],
+    n: i32,
+    ground: &[(i32, u8)],
+    houses: &[Part],
+    layers: &[i32],
+) -> Vec<(IVec3, Vec<u8>)> {
+    let raster = tile_raster([tx, tz], n);
+    let inside = |p: IVec2| p.cmpge(IVec2::splat(-MAP)).all() && p.cmplt(IVec2::splat(MAP)).all();
+    let build = |&ty: &i32| {
+        let base = ty * n;
+        let mut voxels = vec![0; (n * n * n) as usize];
+        for (i, &(top, material)) in ground.iter().enumerate() {
+            let p = raster.point(i);
+            if !inside(p) {
+                continue;
+            }
+            let l = p - raster.min;
+            let slot = |y: i32| (l.x + n * (y - base + n * l.y)) as usize;
+            for y in GROUND_BOTTOM.max(base)..top.min(base + n) {
+                voxels[slot(y)] = if y == top - 1 { material } else { EARTH };
+            }
+            // Primeiro o que é sólido em todas as casas, depois os beirais no que sobrou.
+            for soft in [false, true] {
+                let runs = houses.iter().flat_map(|(house, from, to)| {
+                    house.column(p).iter().map(move |run| (run, *from, *to))
+                });
+                for (run, from, to) in runs.filter(|part| part.0.soft == soft) {
+                    for y in run.bottom.max(base).max(from)..run.top.min(base + n).min(to) {
+                        let voxel = &mut voxels[slot(y)];
+                        if !soft || *voxel == 0 {
+                            *voxel = run.material;
+                        }
+                    }
+                }
+            }
+        }
+        (IVec3::new(tx, ty, tz), voxels)
+    };
+    layers.iter().map(build).collect()
 }
 
 /// Colunas de voxels que cobrem uma Célula.

@@ -12,6 +12,7 @@ use arraial_voxel::{LodFocus, VoxelKnobs, VoxelWorld};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use bevy::window::PrimaryWindow;
 
 use crate::camera::{CameraControl, CameraState};
@@ -105,6 +106,15 @@ impl Preview {
         let (action, outcome) = self.0.as_ref()?;
         let street = matches!(action, Action::Draw(_) | Action::Erase(_));
         (street && outcome.problem.is_none()).then_some(&outcome.map)
+    }
+
+    /// O mapa sobre o qual a Malha e os Lotes são desenhados. Uma Rua recusada não muda o chão que
+    /// se vê: ela é desenhada por cima dele.
+    fn shown<'a>(&'a self, map: &'a Map, tool: Tool) -> &'a Map {
+        match &self.0 {
+            Some((_, outcome)) if outcome.problem.is_none() || tool != Tool::Street => &outcome.map,
+            _ => map,
+        }
     }
 }
 
@@ -442,6 +452,38 @@ fn fill_mesh(patches: &[Vec<Vec3>]) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
+const UNITS: [Vec2; 4] = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+
+/// Pontos ao longo do lado `k` de uma Célula, logo acima do chão.
+fn edge(map: &Map, (cell, k): (u32, usize)) -> impl Iterator<Item = Vec3> {
+    let at = move |i: u32| UNITS[k].lerp(UNITS[(k + 1) % 4], i as f32 / 4.0);
+    (0..=4).map(move |i| map.point(cell, at(i)) + Vec3::Y * LIFT)
+}
+
+/// Redesenha as linhas da Malha inteira: ela muda a cada Célula do traçado.
+fn draw_grid(map: &Map, active: bool, asset: &mut GizmoAsset) {
+    asset.clear();
+    if !active {
+        return;
+    }
+    let grid = map.grid();
+    let cells: Vec<u32> = (0..grid.cells.len() as u32).collect();
+    let edges = cells.par_chunk_map(ComputeTaskPool::get_or_init(default), 256, |_, cells| {
+        let sides = cells.iter().flat_map(|&c| (0..4).map(move |k| (c, k)));
+        sides
+            .filter(|&(c, k)| {
+                // Cada aresta uma vez só.
+                let cell = grid.cells[c as usize];
+                cell[k] <= cell[(k + 1) % 4] || grid.neighbors[c as usize][k].is_none()
+            })
+            .map(|side| edge(map, side).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    });
+    for strip in edges.into_iter().flatten() {
+        asset.linestrip(strip, Color::srgba(1.0, 0.97, 0.8, 0.35));
+    }
+}
+
 /// Redesenha a Malha, os Lotes e a prévia quando algo muda.
 #[allow(clippy::too_many_arguments)]
 fn draw(
@@ -457,12 +499,22 @@ fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut drawn: Local<Option<Builder>>,
+    mut grid_due: Local<bool>,
 ) {
+    // As linhas da Malha são a parte mais pesada: ficam para o quadro seguinte ao da prévia.
+    if std::mem::take(&mut *grid_due)
+        && let Ok(gizmo) = lines.get(overlay.grid)
+        && let Some(mut asset) = gizmos.get_mut(&gizmo.handle)
+    {
+        let shown = preview.shown(&map, builder.tool);
+        draw_grid(shown, builder.active, &mut asset);
+    }
     let same = drawn.as_ref().is_some_and(|old| builder.looks_like(old));
     if same && !map.is_changed() && !knobs.is_changed() {
         return;
     }
     *drawn = Some(builder.clone());
+    *grid_due = true;
 
     let action = preview.0.as_ref().map(|(action, _)| action);
     let outcome = preview.0.as_ref().map(|(_, outcome)| outcome);
@@ -495,17 +547,10 @@ fn draw(
     } else {
         vec![]
     };
-    // Uma Rua recusada não muda o chão que se vê: ela é desenhada por cima dele.
-    let refused_street = problem.is_some() && builder.tool == Tool::Street;
-    let preview = match outcome {
-        Some(outcome) if !refused_street => &outcome.map,
-        _ => &*map,
-    };
+    let preview = preview.shown(&map, builder.tool);
     let point = |cell: u32, uv: Vec2| preview.point(cell, uv) + Vec3::Y * LIFT;
-    let units = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
-    let edge = |(cell, k): (u32, usize)| {
-        (0..=4).map(move |i| point(cell, units[k].lerp(units[(k + 1) % 4], i as f32 / 4.0)))
-    };
+    let units = UNITS;
+    let edge = |side: (u32, usize)| edge(preview, side);
     let grid = preview.grid();
     // Onde a Rua não usa um canto da Célula dela, o contorno do Lote avança até ela.
     let corners: Vec<(u32, u32, usize, Vec2)> = preview
@@ -549,18 +594,6 @@ fn draw(
             }
         }
     };
-    sheet(overlay.grid, 1.5, &|asset| {
-        let shown = if builder.active { grid.cells.len() } else { 0 };
-        for (c, cell) in grid.cells.iter().enumerate().take(shown) {
-            for k in 0..4 {
-                // Cada aresta uma vez só.
-                if cell[k] > cell[(k + 1) % 4] && grid.neighbors[c][k].is_some() {
-                    continue;
-                }
-                asset.linestrip(edge((c as u32, k)), Color::srgba(1.0, 0.97, 0.8, 0.35));
-            }
-        }
-    });
     let [normal, front, invalid] =
         [knobs.color, knobs.facade_color, knobs.invalid_color].map(Color::srgb_from_array);
     let bad = |lot: u32| problem.is_some_and(|(_, lots)| lots.contains(&lot));

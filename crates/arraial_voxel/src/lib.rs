@@ -12,7 +12,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
-use bevy::tasks::ComputeTaskPool;
+use bevy::tasks::futures::check_ready;
+use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task};
 use serde::{Deserialize, Serialize};
 
 mod gi;
@@ -61,9 +62,9 @@ pub struct VoxelKnobs {
     pub lod_distances: [f32; 2],
     /// Margem em metros contra oscilação.
     pub hysteresis: f32,
-    /// Pedaços refeitos por quadro.
+    /// Pedaços refeitos que entram em cada quadro, com a malha e a luz feitas em segundo plano.
     pub remesh_per_frame: u32,
-    /// Tempo por quadro para isso, em milissegundos: o que não couber fica para o próximo.
+    /// Ao abrir, tempo por quadro para fazer as malhas da cidade inteira, em milissegundos.
     pub remesh_ms: f32,
     /// O id do material é a posição na lista, a partir de 1.
     pub materials: Vec<MaterialKnobs>,
@@ -86,8 +87,8 @@ impl Default for VoxelKnobs {
             chunk_size: 32,
             lod_distances: [170.0, 340.0],
             hysteresis: 3.0,
-            remesh_per_frame: 16,
-            remesh_ms: 2.0,
+            remesh_per_frame: 6,
+            remesh_ms: 16.0,
             materials: vec![
                 two(0x6f9440, 0x5f8636, 0.5), // 1 grama
                 m(0x5f8636),                  // 2 grama escura
@@ -139,7 +140,7 @@ impl VoxelKnobs {
             lod_distances: [near, finite(self.lod_distances[1], 340.0).max(near)],
             hysteresis: finite(self.hysteresis, 0.0).max(0.0),
             remesh_per_frame: self.remesh_per_frame.clamp(1, 4096),
-            remesh_ms: finite(self.remesh_ms, 2.0).max(0.0),
+            remesh_ms: finite(self.remesh_ms, 16.0).max(0.0),
             materials,
         }
     }
@@ -194,6 +195,8 @@ pub struct VoxelWorld {
     dirty: HashSet<IVec3>,
     /// Pedaços cuja cópia grosseira está velha.
     changed: HashSet<IVec3>,
+    /// Malhas em curso em segundo plano.
+    meshing: HashMap<IVec3, Task<Built>>,
 }
 
 impl VoxelWorld {
@@ -289,10 +292,10 @@ impl VoxelWorld {
     }
 
     /// Os `count` pedaços de uma fila mais próximos de `focus`.
-    fn nearest(&self, queue: &HashSet<IVec3>, focus: Vec3, count: usize) -> Vec<IVec3> {
+    fn nearest(&self, queue: impl Iterator<Item = IVec3>, focus: Vec3, count: usize) -> Vec<IVec3> {
         let size = self.chunk_size as f32 * VOXEL;
         let far = |c: IVec3| ((c.as_vec3() + 0.5) * size).distance_squared(focus);
-        let mut queue: Vec<IVec3> = queue.iter().copied().collect();
+        let mut queue: Vec<IVec3> = queue.collect();
         queue.sort_unstable_by_key(|&c| (far(c).to_bits(), c.to_array()));
         queue.truncate(count);
         queue
@@ -312,15 +315,12 @@ impl VoxelWorld {
                 1 => 0..1,
                 _ => n - 1..n,
             };
+            let (x, len) = (range(0).start, range(0).len());
             for z in range(2) {
                 for y in range(1) {
-                    for x in range(0) {
-                        let p = IVec3::new(x, y, z);
-                        vol.set(
-                            p + offset * n + 1,
-                            chunk.voxels[(x + n * (y + n * z)) as usize],
-                        );
-                    }
+                    let from = (x + n * (y + n * z)) as usize;
+                    vol.row_mut(IVec3::new(x, y, z) + offset * n + 1, len)
+                        .copy_from_slice(&chunk.voxels[from..from + len]);
                 }
             }
         }
@@ -328,13 +328,22 @@ impl VoxelWorld {
     }
 
     /// Quads de um pedaço no nível `level`.
+    #[cfg(test)]
     fn quads(&self, coord: IVec3, level: u8) -> Vec<Quad> {
-        let mut quads = mesh_volume(&self.padded(coord), 1, level);
-        // O fundo do chão nunca é visto.
-        let y = coord.y * self.chunk_size;
-        quads.retain(|q| q.dir != 3 || y + q.min.y > scene::GROUND_BOTTOM);
-        quads
+        chunk_quads(&self.padded(coord), coord.y * self.chunk_size, level)
     }
+
+    fn level(&self, coord: IVec3) -> u8 {
+        self.chunks.get(&coord).and_then(|c| c.level).unwrap_or(0)
+    }
+}
+
+/// Faces de um pedaço cuja base fica na altura `y`, em voxels.
+fn chunk_quads(vol: &Volume, y: i32, level: u8) -> Vec<Quad> {
+    let mut quads = mesh_volume(vol, 1, level);
+    // O fundo do chão nunca é visto.
+    quads.retain(|q| q.dir != 3 || y + q.min.y > scene::GROUND_BOTTOM);
+    quads
 }
 
 /// Material dos voxels: o `StandardMaterial` com a tabela de materiais lida no shader.
@@ -474,7 +483,18 @@ fn update_lod(
     }
 }
 
-/// Refaz até `remesh_per_frame` pedaços, os mais próximos primeiro, enquanto houver tempo.
+/// Uma malha pronta e quantas faces ela tem; `None` se o pedaço não tem nenhuma.
+type Built = (usize, Option<Mesh>);
+
+/// Malha de um pedaço. Não lê o mundo: pode rodar em segundo plano.
+fn build_chunk(vol: &Volume, coord: IVec3, n: i32, level: u8) -> Built {
+    let quads = chunk_quads(vol, coord.y * n, level);
+    let mesh = (!quads.is_empty()).then(|| build_mesh(&quads, coord * n, 1 << level, Vec3::ZERO));
+    (quads.len(), mesh)
+}
+
+/// Refaz as malhas velhas, as mais próximas primeiro. Ao abrir, ocupa o quadro até `remesh_ms`.
+/// Depois elas são feitas em segundo plano, e até `remesh_per_frame` entram em cada quadro.
 fn remesh(
     mut commands: Commands,
     knobs: Res<VoxelKnobs>,
@@ -482,37 +502,59 @@ fn remesh(
     mut world: ResMut<VoxelWorld>,
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<VoxelMaterialHandle>,
+    mut opened: Local<bool>,
 ) {
-    if world.dirty.is_empty() {
+    if world.dirty.is_empty() && world.meshing.is_empty() {
+        *opened |= !world.chunks.is_empty();
         return;
     }
     let start = Instant::now();
     let knobs = knobs.sanitized();
+    let count = knobs.remesh_per_frame as usize;
     let n = world.chunk_size;
-    let queue = world.nearest(&world.dirty, focus.0, knobs.remesh_per_frame as usize);
-
-    let shared = &*world;
-    let pool = ComputeTaskPool::get_or_init(default);
     let mut built = Vec::new();
-    for wave in queue.chunks(pool.thread_num().max(1)) {
-        built.extend(pool.scope(|scope| {
-            for &coord in wave {
-                scope.spawn(async move {
-                    let level = shared.chunks.get(&coord).and_then(|c| c.level).unwrap_or(0);
-                    let quads = shared.quads(coord, level);
-                    let mesh = (!quads.is_empty())
-                        .then(|| build_mesh(&quads, coord * n, 1 << level, Vec3::ZERO));
-                    (coord, quads.len(), mesh)
-                });
+    if *opened {
+        world.meshing.retain(|&coord, task| {
+            let ready = (built.len() < count).then(|| check_ready(task)).flatten();
+            let waiting = ready.is_none();
+            built.extend(ready.map(|mesh| (coord, mesh)));
+            waiting
+        });
+        // Um pedaço que muda de novo espera a malha em curso: a última a entrar é a mais nova.
+        let free = |c: &IVec3| !world.meshing.contains_key(c);
+        let room = (2 * count).saturating_sub(world.meshing.len());
+        let queue = world.dirty.iter().copied().filter(free);
+        for coord in world.nearest(queue, focus.0, room.min(count)) {
+            let level = world.level(coord);
+            let vol = world.padded(coord);
+            let task = async move { build_chunk(&vol, coord, n, level) };
+            let task = AsyncComputeTaskPool::get_or_init(default).spawn(task);
+            world.meshing.insert(coord, task);
+            world.dirty.remove(&coord);
+        }
+    } else {
+        let queue = world.nearest(world.dirty.iter().copied(), focus.0, usize::MAX);
+        let shared = &*world;
+        let pool = ComputeTaskPool::get_or_init(default);
+        for wave in queue.chunks(pool.thread_num().max(1)) {
+            built.extend(pool.scope(|scope| {
+                for &coord in wave {
+                    scope.spawn(async move {
+                        let vol = shared.padded(coord);
+                        (coord, build_chunk(&vol, coord, n, shared.level(coord)))
+                    });
+                }
+            }));
+            if start.elapsed().as_secs_f32() * 1000.0 >= knobs.remesh_ms {
+                break;
             }
-        }));
-        if start.elapsed().as_secs_f32() * 1000.0 >= knobs.remesh_ms {
-            break;
+        }
+        for (coord, _) in &built {
+            world.dirty.remove(coord);
         }
     }
 
-    for (coord, faces, mesh) in built {
-        world.dirty.remove(&coord);
+    for (coord, (faces, mesh)) in built {
         let Some(chunk) = world.chunks.get_mut(&coord) else {
             continue;
         };
@@ -550,7 +592,7 @@ fn update_stats(
     *stats = VoxelStats {
         faces,
         mesh_bytes,
-        pending_chunks: world.dirty.len(),
+        pending_chunks: world.dirty.len() + world.meshing.len(),
     };
 }
 

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use bevy::asset::{RenderAssetUsages, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::schedule::camera_driver;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
@@ -22,10 +23,11 @@ use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::load_shader_library;
-use bevy::tasks::ComputeTaskPool;
+use bevy::tasks::futures::check_ready;
+use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task};
 use serde::{Deserialize, Serialize};
 
-use crate::mesher::{MATERIAL_SLOTS, VOXEL, fuse};
+use crate::mesher::{MATERIAL_SLOTS, VOXEL, Volume, fuse};
 use crate::scene::MAP;
 use crate::{LodFocus, VoxelKnobs, VoxelMaterial, VoxelMaterialHandle, VoxelWorld};
 
@@ -237,6 +239,8 @@ pub(crate) struct GiGrid {
     probe_cells: Vec<u32>,
     free: Vec<u32>,
     capacity: usize,
+    /// Pedaços que se fundem em segundo plano.
+    fusing: HashMap<IVec3, Task<Fused>>,
 }
 
 /// O que mudou em um `GiGrid::apply`: caixas de células `[min, max)` e faixa de pontos.
@@ -253,6 +257,32 @@ fn cells_in(min: IVec3, max: IVec3) -> impl Iterator<Item = IVec3> {
     })
 }
 
+/// As células e a cobertura de um pedaço.
+type Fused = (Vec<u32>, Vec<u8>);
+
+/// Funde um pedaço, com uma camada de vizinhos em volta. Não lê o mundo: pode rodar em segundo
+/// plano.
+fn fuse_chunk(vol: &Volume, cell: i32) -> Fused {
+    let n = vol.size().x - 2;
+    let solid = cells_in(IVec3::ZERO, IVec3::splat(n / cell)).map(|c| {
+        fuse(vol, c * cell + 1, cell).map_or(0, |materials| {
+            let materials = materials.iter().enumerate();
+            materials.fold(SOLID, |bits, (d, &m)| bits | (m as u32 & 31) << (d * 5))
+        })
+    });
+    let f = COVERAGE_CELL;
+    let coverage = cells_in(IVec3::ZERO, IVec3::splat(n / f)).map(|c| {
+        let min = c * f + 1;
+        let rows = (0..f * f).map(|i| IVec3::new(0, i % f, i / f));
+        let full: usize = rows
+            .map(|r| vol.row(min + r, f as usize))
+            .map(|row| row.iter().filter(|&&m| m != 0).count())
+            .sum();
+        (full * 255 / (f * f * f) as usize) as u8
+    });
+    (solid.collect(), coverage.collect())
+}
+
 impl GiGrid {
     fn new(cell: i32, chunk_size: i32) -> Self {
         let dims = SIZE / cell;
@@ -267,6 +297,7 @@ impl GiGrid {
             free: Vec::new(),
             // O chão inteiro usa um ponto por coluna; as construções, algumas camadas a mais.
             capacity: (dims.x * dims.z * 5) as usize,
+            fusing: HashMap::default(),
         }
     }
 
@@ -285,45 +316,31 @@ impl GiGrid {
         ((p / VOXEL).floor().as_ivec3() - ORIGIN).div_euclid(IVec3::splat(self.cell))
     }
 
-    /// Refaz a cópia dos pedaços `changed` e acerta os pontos em volta deles.
+    /// Refaz de uma vez a cópia dos pedaços `changed`.
     fn apply(&mut self, world: &VoxelWorld, changed: &[IVec3]) -> GridChanges {
-        let n = self.chunk_size;
         let cell = self.cell;
         let fused = ComputeTaskPool::get_or_init(default).scope(|scope| {
             for part in changed.chunks(2) {
                 scope.spawn(async move {
-                    part.iter()
-                        .map(|&chunk| {
-                            let vol = world.padded(chunk);
-                            let solid: Vec<u32> = cells_in(IVec3::ZERO, IVec3::splat(n / cell))
-                                .map(|c| {
-                                    fuse(&vol, c * cell + 1, cell).map_or(0, |materials| {
-                                        materials.iter().enumerate().fold(SOLID, |bits, (d, &m)| {
-                                            bits | (m as u32 & 31) << (d * 5)
-                                        })
-                                    })
-                                })
-                                .collect();
-                            let f = COVERAGE_CELL;
-                            let coverage: Vec<u8> = cells_in(IVec3::ZERO, IVec3::splat(n / f))
-                                .map(|c| {
-                                    let min = c * f + 1;
-                                    let full =
-                                        cells_in(min, min + f).filter(|&p| vol.get(p) != 0).count();
-                                    (full * 255 / (f * f * f) as usize) as u8
-                                })
-                                .collect();
-                            (chunk, solid, coverage)
-                        })
-                        .collect::<Vec<_>>()
+                    let fuse = |&chunk| (chunk, fuse_chunk(&world.padded(chunk), cell));
+                    part.iter().map(fuse).collect::<Vec<_>>()
                 });
             }
         });
+        self.merge(fused.into_iter().flatten())
+    }
 
+    /// Traz para a cópia pedaços já fundidos e acerta os pontos em volta deles.
+    fn merge(&mut self, fused: impl IntoIterator<Item = (IVec3, Fused)>) -> GridChanges {
+        let n = self.chunk_size;
+        let cell = self.cell;
         let mut changes = GridChanges::default();
-        for (chunk, solid, coverage) in fused.into_iter().flatten() {
+        // Onde uma célula ficou ou deixou de ser cheia: só aí os pontos de luz mudam.
+        let mut moved = Vec::new();
+        for (chunk, (solid, coverage)) in fused {
             let min = (chunk * n - ORIGIN).div_euclid(IVec3::splat(cell));
             let max = min + n / cell;
+            let (mut repainted, mut reshaped) = (false, false);
             for (c, value) in cells_in(min, max).zip(solid) {
                 if c.cmplt(IVec3::ZERO).any() || c.cmpge(self.dims).any() {
                     continue;
@@ -334,18 +351,21 @@ impl GiGrid {
                     self.release(old - 1, &mut changes);
                 }
                 if value != 0 || old & SOLID != 0 {
+                    repainted |= value != old;
+                    reshaped |= (value ^ old) & SOLID != 0;
                     self.cells[i] = value;
                 }
             }
             let lo = (min - 1).max(IVec3::ZERO);
             let hi = (max + 1).min(self.dims);
-            if lo.cmplt(hi).all() {
+            if repainted && lo.cmplt(hi).all() {
                 changes.boxes.push((lo, hi));
+                moved.extend(reshaped.then_some((lo, hi)));
             }
             changes.coverage.push((chunk, coverage));
         }
 
-        for (lo, hi) in changes.boxes.clone() {
+        for &(lo, hi) in &moved {
             for c in cells_in(lo, hi) {
                 let i = self.index(c);
                 let value = self.cells[i];
@@ -361,7 +381,7 @@ impl GiGrid {
                 }
             }
         }
-        for &(lo, hi) in &changes.boxes {
+        for &(lo, hi) in &moved {
             for b in cells_in(lo / BRICK, (hi - 1) / BRICK + 1) {
                 let min = b * BRICK;
                 let full = cells_in(min, min + BRICK).any(|c| self.get(c) & SOLID != 0);
@@ -459,7 +479,10 @@ fn ray_rotation(cycle: u32, phase: u32) -> Mat3 {
 }
 
 fn bytes(words: impl IntoIterator<Item = u32>) -> Vec<u8> {
-    words.into_iter().flat_map(u32::to_le_bytes).collect()
+    let words = words.into_iter();
+    let mut bytes = Vec::with_capacity(words.size_hint().0 * 4);
+    words.for_each(|word| bytes.extend_from_slice(&word.to_le_bytes()));
+    bytes
 }
 
 fn texture(images: &mut Assets<Image>, size: IVec3, format: TextureFormat) -> Handle<Image> {
@@ -505,13 +528,12 @@ fn update_gi(
         level.rays = 0;
         level.rays_change = 0;
     }
-    let mut queue = uploads.0.lock().unwrap();
     let cell = level.cell as i32;
     let reset = grid.cell != cell || grid.chunk_size != world.chunk_size;
     if reset {
         *grid = GiGrid::new(cell, world.chunk_size);
         world.changed = world.chunks.keys().copied().collect();
-        queue.clear();
+        uploads.0.lock().unwrap().clear();
         let mut buffer = |size: usize| {
             buffers.add(ShaderBuffer::with_size(
                 size as u64,
@@ -530,20 +552,38 @@ fn update_gi(
         };
     }
 
-    if !world.changed.is_empty() {
-        render.settled = -HOLD_CYCLES;
-        // Uma mudança grande se espalha por vários quadros. Na mesma ordem e no mesmo ritmo das
-        // malhas: nenhuma aparece antes da luz dela. Só o começo é de uma vez.
-        let budget = if reset {
-            usize::MAX
-        } else {
-            voxel_knobs.sanitized().remesh_per_frame as usize
-        };
-        let changed = world.nearest(&world.changed, focus.0, budget);
-        for coord in &changed {
-            world.changed.remove(coord);
+    // Só o começo é de uma vez. Depois os pedaços se fundem em segundo plano, no ritmo das malhas.
+    let changes = if reset {
+        let all: Vec<IVec3> = world.changed.drain().collect();
+        Some(grid.apply(&world, &all))
+    } else {
+        let count = voxel_knobs.sanitized().remesh_per_frame as usize;
+        let mut fused = Vec::new();
+        grid.fusing.retain(|&coord, task| {
+            let ready = (fused.len() < count).then(|| check_ready(task)).flatten();
+            let waiting = ready.is_none();
+            fused.extend(ready.map(|cells| (coord, cells)));
+            waiting
+        });
+        // Um pedaço que muda de novo espera a versão em curso: a última a entrar é a mais nova.
+        let free = |c: &IVec3| !grid.fusing.contains_key(c);
+        let room = (2 * count).saturating_sub(grid.fusing.len());
+        let queue = world.changed.iter().copied().filter(free);
+        for coord in world.nearest(queue, focus.0, room.min(count)) {
+            let vol = world.padded(coord);
+            let task = async move { fuse_chunk(&vol, cell) };
+            let task = AsyncComputeTaskPool::get_or_init(default).spawn(task);
+            grid.fusing.insert(coord, task);
+            world.changed.remove(&coord);
         }
-        let changes = grid.apply(&world, &changed);
+        (!fused.is_empty()).then(|| grid.merge(fused))
+    };
+    if let Some(changes) = changes {
+        render.settled = -HOLD_CYCLES;
+        // A fila só é trancada para entregar tudo de uma vez, no fim, e nunca enquanto se espera
+        // outras threads: uma delas pode estar parada em `upload`, à espera da fila, e o jogo
+        // pararia para sempre.
+        let mut queue = Vec::new();
         for &(lo, hi) in &changes.boxes {
             queue.push(Upload::Texture {
                 image: render.cells.id(),
@@ -553,13 +593,15 @@ fn update_gi(
                 data: bytes(cells_in(lo, hi).map(|c| grid.get(c))),
             });
         }
-        queue.push(Upload::Texture {
-            image: render.bricks.id(),
-            origin: IVec3::ZERO,
-            size: grid.dims / BRICK,
-            texel: 4,
-            data: bytes(grid.bricks.iter().copied()),
-        });
+        if !changes.boxes.is_empty() {
+            queue.push(Upload::Texture {
+                image: render.bricks.id(),
+                origin: IVec3::ZERO,
+                size: grid.dims / BRICK,
+                texel: 4,
+                data: bytes(grid.bricks.iter().copied()),
+            });
+        }
         let n = world.chunk_size;
         for (chunk, coverage) in changes.coverage {
             let origin = (chunk * n - ORIGIN).div_euclid(IVec3::splat(COVERAGE_CELL));
@@ -587,6 +629,7 @@ fn update_gi(
                 data: bytes(grid.probe_cells[lo..hi].iter().copied()),
             });
         }
+        uploads.0.lock().unwrap().append(&mut queue);
     }
 
     let probes = grid.probe_cells.len();

@@ -424,8 +424,15 @@ fn editar_mantem_a_copia_igual_a_refazer_do_zero() {
     scene.set_house(0, house, &mut world);
     let changed: Vec<IVec3> = std::mem::take(&mut world.changed).into_iter().collect();
     assert!(!changed.is_empty() && changed.len() < 40);
+    let before = grid.cells.clone();
     let changes = grid.apply(&world, &changed);
-    assert_eq!(changes.boxes.len(), changed.len());
+    // Só vai para a placa o que mudou, e nada que mudou fica de fora.
+    assert!(!changes.boxes.is_empty() && changes.boxes.len() <= changed.len());
+    for c in cells_in(IVec3::ZERO, grid.dims) {
+        let sent = |(lo, hi): &(IVec3, IVec3)| c.cmpge(*lo).all() && c.cmplt(*hi).all();
+        let i = grid.index(c);
+        assert!(before[i] == grid.cells[i] || changes.boxes.iter().any(sent));
+    }
 
     let mut fresh = GiGrid::new(4, N);
     let all: Vec<IVec3> = world.chunks.keys().copied().collect();

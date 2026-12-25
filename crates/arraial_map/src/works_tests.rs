@@ -159,6 +159,45 @@ fn so_os_lotes_perto_da_mudanca_se_refazem_e_a_identidade_fica() {
 }
 
 #[test]
+fn durante_o_arraste_nenhuma_casa_se_refaz_antes_de_a_rua_parar() {
+    let (map, mut works, mut world) = village(1);
+    let path = branch(&map);
+    let before: Vec<(u32, House)> = works
+        .town()
+        .houses()
+        .map(|(lot, house)| (lot, house.clone()))
+        .collect();
+    let same = |works: &Works| {
+        let kept = |(lot, house): &&(u32, House)| works.town().house(*lot) == Some(house);
+        before.iter().filter(kept).count()
+    };
+    let mut goal = map.clone();
+    for end in 1..=path.len() {
+        let action = Action::Draw(path[..end].to_vec());
+        goal = map.preview(&LotKnobs::default(), action).map;
+        works.aim(&goal, &world);
+        // 0,2 s por Célula. Espera o levantamento, que corre no relógio de verdade.
+        while works.survey.is_some() {
+            works.step(&WorksKnobs::default(), Vec2::ZERO, 0.0, &mut world);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for _ in 0..12 {
+            works.step(&WorksKnobs::default(), Vec2::ZERO, 1.0 / 60.0, &mut world);
+        }
+        if end == 1 {
+            assert!(!works.waiting.is_empty(), "nenhum Lote sente a Rua");
+        }
+    }
+    // Quem não mudou desde a primeira Célula pode se refazer; quem mudou a cada uma, não.
+    let during = before.len() - same(&works);
+    settle(&mut works, &mut world);
+    let after = before.len() - same(&works);
+    println!("{during} refeitas no arraste, {after} depois");
+    assert!(during < after);
+    assert_eq!(world.fingerprint(), whole(&goal));
+}
+
+#[test]
 fn casa_nova_sobe_de_baixo_para_cima_em_menos_de_um_segundo() {
     let (mut map, mut works, mut world) = village(1);
     // Sem casa colada, nada de um vizinho entra na conta.
@@ -194,18 +233,23 @@ fn casa_nova_sobe_de_baixo_para_cima_em_menos_de_um_segundo() {
         budget_ms: 1000.0,
         ..default()
     };
-    let (mut last, mut heights, mut frames) = (height(&world), 1, 0);
+    let (mut last, mut heights, mut frames, mut risen) = (height(&world), 1, 0, 0);
     assert!(last < house.floor + 10);
     while !works.idle() {
         works.step(&knobs, Vec2::ZERO, 1.0 / 60.0, &mut world);
+        // As pilhas são refeitas em segundo plano, no relógio de verdade.
+        std::thread::sleep(Duration::from_millis(16));
         frames += 1;
         let now = height(&world);
         assert!(now >= last && now - last <= 10, "{last} para {now}");
-        heights += usize::from(now > last);
+        if now > last {
+            (heights, risen) = (heights + 1, frames);
+        }
         last = now;
     }
-    println!("{heights} alturas em {frames} quadros");
-    assert!(heights > 8 && frames < 60);
+    // As vizinhas podem se ajustar depois; aqui conta só a casa nova.
+    println!("{heights} alturas em {risen} quadros");
+    assert!(heights > 8 && risen < 60);
     assert_eq!(world.fingerprint(), whole(&map));
 }
 
@@ -290,7 +334,9 @@ fn knobs_do_arquivo_sao_os_padroes_e_os_invalidos_sao_recusados() {
     for bad in [
         "(rise_seconds: 0.0)",
         "(steps_per_second: NaN)",
+        "(settle_seconds: -1.0)",
         "(houses_per_frame: 0)",
+        "(houses_at_once: 0)",
         "(budget_ms: 0.0)",
     ] {
         let knobs: WorksKnobs = ron::from_str(bad).unwrap();
