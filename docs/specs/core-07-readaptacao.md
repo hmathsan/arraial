@@ -21,7 +21,7 @@ Fazer a cidade reagir às mudanças: quando a Rua, o Lote ou o terreno muda, as 
 - Se a readaptação deixar o Lote inválido, a mudança é recusada já na prévia.
 
 ## Tuning knobs
-- Casas refeitas por quadro.
+- Casas refeitas por quadro e quantas sobem ao mesmo tempo.
 - Quanto tempo a Rua precisa ficar parada para as casas em volta se refazerem.
 - Duração e estilo da transição.
 
@@ -42,7 +42,7 @@ Fazer a cidade reagir às mudanças: quando a Rua, o Lote ou o terreno muda, as 
 - Ver as casas se ajustarem é satisfatório, e nunca parece que o jogo destruiu algo que o player gostava.
 
 ## Result
-**2026-12-25: construída e corrigida depois do primeiro teste do usuário. Falta ele repetir o teste e a medição.** O trabalho aos poucos fica em `crates/arraial_map/src/works.rs`, as casas que sobem em `house.rs` (`Town`), a recusa em `lot.rs` (`Map::preview`) e os knobs em `assets/config/works.ron`.
+**2026-12-25: construída e corrigida depois do primeiro teste do usuário, que não viu mais congelamentos na vila. Falta a CPU ficar abaixo de 8 ms.** O trabalho aos poucos fica em `crates/arraial_map/src/works.rs`, as casas que sobem em `house.rs` (`Town`), a recusa em `lot.rs` (`Map::preview`) e os knobs em `assets/config/works.ron`.
 
 **Ver:** `cargo run --release -- --scene village` e traçar uma Rua ao lado das casas. `cargo run --release -- --scene drag` abre uma cena em que uma Rua se traça e se desfaz sozinha entre duas fileiras de casas.
 
@@ -63,14 +63,20 @@ Fazer a cidade reagir às mudanças: quando a Rua, o Lote ou o terreno muda, as 
 **Corrigido em 2026-12-25**
 - **O jogo congelava** quando uma Rua chegava perto de um Lote. `update_gi` trancava a fila de envios da luz enquanto esperava as outras threads, e uma delas podia estar no render, à espera da mesma fila. Agora a fila só é trancada para entregar o que já está pronto.
 - **Casas se refaziam sem parar durante o arraste.** Cada Célula nova da Rua relaxa a Malha de novo e mexia um pouco nas casas em volta, mesmo nas que já tinham ficado para trás. Agora uma casa que já existe só se refaz depois de a descrição dela ficar parada por 0,4 s (`settle_seconds`). Um Lote vazio não espera. No roteiro da cena `drag`, nenhuma casa se refaz enquanto a Rua avança.
-- **CPU.** Malhar um pedaço ficou cerca de 3 vezes mais rápido, com o mesmo resultado. A luz só recalcula pontos onde uma célula ficou ou deixou de ser cheia. Por quadro, o limite passou a 8 pedaços e 1 ms de malhas, e a 1 ms de chão e casas. Ao abrir o jogo, as malhas têm 16 vezes esse limite.
+- **CPU, primeira parte.** Malhar um pedaço ficou cerca de 3 vezes mais rápido, com o mesmo resultado, e a luz só recalcula pontos onde uma célula ficou ou deixou de ser cheia.
 
-**Falta medir:** `cargo run --release -- --measure drag` com as correções. A linha `cpu_picos` traz o pior quadro e quantos passaram de 8 ms.
+**Medido de novo pelo usuário em 2026-12-25, só com as correções acima**
+- CPU: mediana de 4,7 ms, p95 de 10,2 ms e pior quadro de 14,7 ms; 1.029 de 3.406 quadros passaram de 8 ms. ✗
+- GPU: mediana de 5,26 ms. ⚠️ Os passes de trabalho fixo também subiram (os raios da luz, de 0,48 para 1,15 ms, com o mesmo número de raios), o que sugere outro programa usando a placa. A repetir.
+
+**CPU, segunda parte (2026-12-25).** Chão, casas, malhas e luz passaram a ser feitos em segundo plano; o quadro só recebe o que ficou pronto, até 6 pedaços (`remesh_per_frame`). As linhas da Malha são redesenhadas no quadro seguinte ao da prévia. Sobem até 4 casas ao mesmo tempo (`houses_at_once`), das mais próximas para as distantes. Na nuvem, a soma das medianas dessas partes na thread principal caiu de 4,2 para 0,8 ms.
+
+**Falta medir:** `cargo run --release -- --measure drag` com a segunda parte. As linhas `cpu_picos` trazem o pior quadro, quantos passaram de 8 ms e de que lado veio o peso.
 
 **Como funciona**
 - A cidade persegue um mapa pedido. Durante o arraste de uma Rua, é o da prévia; ao soltar, é o confirmado, que já está pronto. Com Esc, volta a ser o de antes.
 - A casa nova aparece até uma altura e a antiga continua acima dela. Assim a readaptação nunca deixa o Lote vazio. A altura vem de um progresso de 0 a 1, que hoje o tempo avança e que os construtores da design-01 poderão avançar.
-- **A travada da Rua longa** vinha de fazer tudo no quadro da confirmação. Agora o chão e as casas têm 1 ms por quadro (`budget_ms`) e as malhas também (`remesh_ms`). A luz indireta trata até 8 pedaços por quadro, na mesma ordem das malhas, e usa todos os núcleos.
+- **A travada da Rua longa** vinha de fazer tudo no quadro da confirmação. Agora o quadro só recebe o que ficou pronto em segundo plano.
 
 **Escolhas que a spec não definia**
 - **Só a Rua muda a cidade durante o arraste.** Um Lote só vira casa, ou muda a dele, ao soltar o botão.

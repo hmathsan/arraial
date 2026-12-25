@@ -237,6 +237,8 @@ fn casa_nova_sobe_de_baixo_para_cima_em_menos_de_um_segundo() {
     assert!(last < house.floor + 10);
     while !works.idle() {
         works.step(&knobs, Vec2::ZERO, 1.0 / 60.0, &mut world);
+        // As pilhas são refeitas em segundo plano, no relógio de verdade.
+        std::thread::sleep(Duration::from_millis(16));
         frames += 1;
         let now = height(&world);
         assert!(now >= last && now - last <= 10, "{last} para {now}");
@@ -334,6 +336,7 @@ fn knobs_do_arquivo_sao_os_padroes_e_os_invalidos_sao_recusados() {
         "(steps_per_second: NaN)",
         "(settle_seconds: -1.0)",
         "(houses_per_frame: 0)",
+        "(houses_at_once: 0)",
         "(budget_ms: 0.0)",
     ] {
         let knobs: WorksKnobs = ron::from_str(bad).unwrap();

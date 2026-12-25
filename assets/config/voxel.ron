@@ -8,10 +8,10 @@
     lod_distances: (170.0, 340.0),
     // Margem contra oscilação, em metros.
     hysteresis: 3.0,
-    // Pedaços refeitos por quadro.
-    remesh_per_frame: 8,
-    // Tempo por quadro para isso, em milissegundos: o que não couber fica para o próximo.
-    remesh_ms: 1.0,
+    // Pedaços refeitos que entram em cada quadro, com a malha e a luz feitas em segundo plano.
+    remesh_per_frame: 6,
+    // Ao abrir, tempo por quadro para fazer as malhas da cidade inteira, em milissegundos.
+    remesh_ms: 16.0,
     // O id é a posição na lista, a partir de 1. Cores em sRGB; `mix` é a fração com `color2`.
     materials: [
         (color: 0x6f9440, color2: 0x5f8636, mix: 0.5, roughness: 0.92, variation: 0.12), // 1 grama

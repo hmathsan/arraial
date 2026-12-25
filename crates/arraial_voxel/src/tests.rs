@@ -281,12 +281,14 @@ fn orcamento_por_quadro_e_respeitado() {
         world.set_chunk(IVec3::new(x * 2, 0, 0), filled(N, |_| 1));
     }
     let mut knobs = app.world_mut().resource_mut::<VoxelKnobs>();
-    // Sem limite de tempo: aqui conta só a quantidade.
-    (knobs.remesh_per_frame, knobs.remesh_ms) = (3, f32::MAX);
-    for pending in [7, 4, 1, 0] {
+    knobs.remesh_per_frame = 3;
+    let mut pending = 10;
+    while pending > 0 {
         app.update();
         let stats = *app.world().resource::<VoxelStats>();
-        assert_eq!(stats.pending_chunks, pending);
+        // As malhas vêm de segundo plano: um quadro pode não receber nenhuma.
+        assert!((pending.max(3) - 3..=pending).contains(&stats.pending_chunks));
+        pending = stats.pending_chunks;
         assert_eq!(stats.faces, (11 - pending) * 6);
         assert_eq!(stats.mesh_bytes, stats.faces * (4 * 24 + 6 * 2));
     }

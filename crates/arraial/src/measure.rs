@@ -464,6 +464,14 @@ fn report(
         .zip(&cpu.render)
         .map(|(a, b)| a + b)
         .collect();
+    // De que lado vem o peso dos quadros acima do limite.
+    let heavy = |side: &[f64]| {
+        let over = side
+            .iter()
+            .zip(&total)
+            .filter(|(_, ms)| **ms > CPU_LIMIT_MS);
+        stats(&over.map(|(ms, _)| *ms).collect::<Vec<_>>())
+    };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -482,6 +490,8 @@ fn report(
          gpu_frame: {}\n\
          cpu_total (main + render): {}\n\
          cpu_picos: {}\n\
+         cpu_picos, main: {}\n\
+         cpu_picos, render: {}\n\
          cpu_main: {}\n\
          cpu_render: {}\n\
          intervalo_entre_quadros: {}\n",
@@ -505,6 +515,8 @@ fn report(
         stats(frame),
         stats(&total),
         peaks(&total),
+        heavy(&cpu.main),
+        heavy(&cpu.render),
         stats(&cpu.main),
         stats(&cpu.render),
         stats(&run.interval),

@@ -252,6 +252,9 @@ impl House {
     }
 }
 
+/// Uma casa e entre que alturas ela aparece, em voxels.
+pub(crate) type Part = (Arc<House>, i32, i32);
+
 /// As plantas de cada Lote e o resumo do que gerou cada uma.
 type Plans = BTreeMap<u32, (u64, Arc<Plan>)>;
 
@@ -408,13 +411,13 @@ impl Town {
 
     /// As casas que passam por uma área, cada uma com a altura em que começa e a em que para de
     /// aparecer: onde uma sobe no lugar de outra, as duas dividem a coluna.
-    pub(crate) fn within(&self, (min, max): Area) -> Vec<(&House, i32, i32)> {
+    pub(crate) fn within(&self, (min, max): Area) -> Vec<Part> {
         let mut parts = Vec::new();
         for standing in self.houses.values() {
             let cut = standing.cut();
             let old = standing.rising.as_ref().and_then(|r| r.old.as_ref());
-            parts.push((&*standing.house, i32::MIN, cut));
-            parts.extend(old.map(|(_, old)| (&**old, cut, i32::MAX)));
+            parts.push((standing.house.clone(), i32::MIN, cut));
+            parts.extend(old.map(|(_, old)| (old.clone(), cut, i32::MAX)));
         }
         parts.retain(|(house, ..)| {
             let (lo, hi) = house.area();
