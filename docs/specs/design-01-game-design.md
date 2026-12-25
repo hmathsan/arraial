@@ -26,6 +26,7 @@ Definir o que o player faz, por que continua jogando e como a cidade evolui, em 
 - ✅ **Duas estações,** chuva e seca, que tornam o estoque importante (the user, 2026-12-25).
 - ✅ **Tempestades** fazem parte do jogo, com aviso antes e sem destruir casas (the user, 2026-12-25).
 - ✅ **Sabor da terra:** destaque para raízes, frutas e comidas típicas brasileiras (the user, 2026-12-25).
+- ✅ **Tintas:** urucum (laranja), anil (azul) e uma árvore inventada de madeira vermelha. O pau-brasil fica fora (the user, 2026-12-25).
 
 ## Behavior
 **Loop:**
@@ -59,10 +60,12 @@ Definir o que o player faz, por que continua jogando e como a cidade evolui, em 
 |---|---|---|
 | Comida | Pesca, mandioca e outras raízes, horta, feijão, pomar, criação | Farinha, peixe seco, carne-seca |
 | Construção | Madeira, palha, barro, pedra, conchas | Tábua, telha, cal |
-| Conforto | Água, lenha, algodão | Refeição quente, tecido |
+| Conforto | Água, lenha, algodão, plantas de tinta | Refeição quente, tecido, tecido tingido |
 | Troca com as Naus | Sal, cana, excedentes | Açúcar; as Naus trazem sementes, ferramentas e azulejos |
 
 As frutas da terra são goiaba, pitanga, maracujá, abacaxi e jabuticaba. Coco, manga e jaca chegam como sementes nas Naus. O ouro fica fora: é do interior.
+
+**Tinta** é um só recurso, venha do urucum, do anil ou da árvore vermelha. A origem muda apenas a cor do tecido, das roupas e dos toldos, e nunca o valor ou a receita. O tecido tingido serve de conforto e de troca com as Naus.
 
 **Moradores:** cada Família tem sobrenome, casa e ofícios. Os nomes saem de listas de nomes e sobrenomes brasileiros, com regras simples: o filho costuma herdar o sobrenome do pai, às vezes o da mãe ou os dois, e muitas vezes repete o nome de um parente. As crianças crescem e escolhem o próprio ofício.
 
@@ -85,7 +88,7 @@ O ponto de chegada na praia tem o papel da estação de trem de Town to City.
 - A definir com o loop.
 
 ## Open defaults
-- ⚠️ **Tintas no lugar do pau-brasil:** o usuário quer tecidos bonitos, como conforto e como troca, mas vê no pau-brasil os temas pesados e a ligação direta com o Brasil real. Recomendação: deixar o pau-brasil fora e tingir com urucum (laranja) e anil (azul).
+- ⚠️ **Nome da árvore de tinta vermelha:** recomendação: "rubreira", formado como laranjeira. O nome não pode lembrar o pau-brasil nem usar palavra indígena.
 - ⚠️ **Pratos típicos:** recomendação: a refeição quente é um só recurso, e o prato que aparece depende dos ingredientes que a cidade tem (peixe com pirão, moqueca, caldo de mandioca, feijão com farinha e, na Cidade, feijoada). Um prato novo rende um pequeno agrado, e nunca uma cadeia nova.
 - ⚠️ **Readaptação:** é livre e imediata, ou tem custo, espera ou incômodo para o morador?
 - ⚠️ **Modo difícil:** o que faz perder? Recomendação: as Famílias vão embora quando a falta dura muito, e o jogo acaba se todas partirem, sem mortes na tela.
