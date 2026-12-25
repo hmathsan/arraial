@@ -34,8 +34,6 @@ Pequenos marcos liberam novos moradores, construções e decorações. Os morado
 
 **Clima** (ideia de 2026-12-24): ventos variados e tempestades. O core já entrega o vento em quatro forças, da calmaria à tempestade (core-12).
 
-**Obra à vista** (ideia de 2026-12-24): depois que o player desenha o espaço, surge no chão uma zona de obra, com madeira de apoio e um esqueleto provisório. Quando existirem moradores animados, os construtores chegam e erguem a casa de baixo para cima.
-
 **Tipos de Construção previstos:** acampamento, fazenda e sobrado, depois da casa térrea.
 
 ## Edge cases
