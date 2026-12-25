@@ -73,3 +73,26 @@ Medido em 2026-12-24 na nuvem, fora do jogo. Não há número de GPU: ele só sa
 - O movimento lembra pixel art, e não um jogo travando.
 - Calmaria, brisa, vento forte e tempestade se distinguem só de olhar.
 - De longe a rajada se lê na grama; de perto se vê cada voxel saltar.
+
+## Result
+**2026-12-25: construída; falta a medição de GPU no PC do usuário e o playtest.** O movimento fica em `crates/arraial_voxel/src/motion/` (`wind.rs`, `grass.rs`, `tree.rs`, `river.rs` e o shader `motion.wesl`), a cena em `crates/arraial/src/nature.rs` e os knobs em `assets/config/motion.ron`.
+
+**Ver:** `cargo run --release -- --scene nature`: a `village` com grama, 60 árvores e um rio de 51 m no canto do mapa. A cena `village` continua sem nada que se mova, como base de comparação. As teclas 5 a 8 escolhem o vento (calmaria, brisa, vento forte e tempestade), e vírgula e ponto mudam a velocidade de tudo.
+
+**Como funciona**
+- O estado de cada tick é calculado em segundo plano, um tick à frente. À placa vão só o campo de vento, uma palavra por árvore e as cores do rio.
+- As malhas não têm posições: o vertex shader lê a casa de cada voxel e desenha só as três faces viradas para a câmera, ou para o sol na sombra.
+- Tronco, galhos e miolo da copa, leito e margens ficam no `VoxelWorld`. Por isso a luz indireta vê a árvore quase como em repouso (sem as folhas da borda) e a água parada.
+- A grama nasce onde o topo do mundo é grama e se replanta sozinha quando uma obra muda o chão, um canteiro de 6,4 m por quadro. Ao longe os tufos rareiam aos poucos.
+
+**Verificado**
+- Em 1.500 ticks, com o vento passando por todos os estados e mudando de lado, nenhuma ponta de grama e nenhuma folha andou mais de uma casa por tick. Um grão de água anda para uma das 8 casas vizinhas, como no protótipo do navegador, e nunca sai do leito.
+- Duas folhas nunca têm a mesma casa, em nenhuma mistura de folhas dentro e fora do lugar. A quantidade é fixa.
+- A mesma quantidade de ticks dá o mesmo estado a 30 e a 240 quadros por segundo. Um quadro lento anda no máximo 2 ticks.
+- O movimento não põe pedaços na fila de malhas nem muda a cópia da luz indireta.
+
+**Tempos na nuvem** (4 núcleos de um Xeon de 2,3 GHz, `opt-level = 3`)
+- Um tick leva de 1,7 a 3 ms, com alguns de até 7 ms, fora do quadro. Replantar um canteiro leva 0,64 ms, no quadro.
+- São 274 mil voxels de grama, 347 mil folhas soltas e 28 mil casas de água, em cerca de 10 MiB de memória de vídeo.
+
+**Falta medir no PC do usuário:** o custo de grama, árvores e água, com `--measure nature --wind storm` inteiro e com `--without grass`, `--without trees` e `--without water`, e a mesma cena na brisa. O caminho da "Saída do protótipo" depende desses números.
