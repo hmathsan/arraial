@@ -13,6 +13,7 @@ const MAP: i32 = 640;
 const WIND_CELL: i32 = 8;
 const DEGREE: u32 = 85u;
 const PHASES: u32 = 16u;
+const KINDS: u32 = 3u;
 // O fragment lê o material de cada casa na textura do rio.
 const WATER: u32 = 31u;
 
@@ -36,13 +37,17 @@ struct Cell {
     at: vec3<i32>,
     home: vec3<i32>,
     material: u32,
+    // Tamanho em casas: 1, menos no que se vê de longe.
+    size: vec3<f32>,
 }
+
+const NONE = Cell(vec3(0), vec3(0), 0u, vec3(0.0));
 
 fn grass_cell(origin: vec3<i32>, tile: u32, i: u32) -> Cell {
     let slot = tile * PATCH_WORDS;
     let head = grass[slot];
-    if i >= (head & 0xffffu) {
-        return Cell(vec3(0), vec3(0), 0u);
+    if i >= (head & 0x7fffu) {
+        return NONE;
     }
     let word = grass[slot + 1u + i];
     let up = (word >> 18u) & 3u;
@@ -55,18 +60,28 @@ fn grass_cell(origin: vec3<i32>, tile: u32, i: u32) -> Cell {
     if bend > 0u && ((word >> 20u) & 1u) == 1u {
         material = 20u;
     }
-    return Cell(home + SIDES[blow.g & 3u] * i32(bend), home, material);
+    var at = home + SIDES[blow.g & 3u] * i32(bend);
+    var size = vec3(1.0);
+    if (head & 0x8000u) != 0u {
+        // De longe, o tufo inteiro.
+        at.y -= i32(up);
+        size.y += f32(up);
+    }
+    return Cell(at, home, material, size);
 }
 
-fn leaf_cell(origin: vec3<i32>, index: u32, i: u32) -> Cell {
-    let tree = trees[index];
-    let slot = 1u + ((tree >> 16u) * leaves[0] + i) * 2u;
+fn leaf_cell(origin: vec3<i32>, tag: u32, i: u32) -> Cell {
+    let tree = trees[tag & 0xffffu];
+    // De longe, as folhas em blocos de duas casas, que vêm depois das outras.
+    let far = tag >> 29u;
+    let slot = 1u + (((tree >> 16u) + far * KINDS) * leaves[0] + i) * 2u;
     let a = leaves[slot];
     let b = leaves[slot + 1u];
     if a == 0xffffffffu {
-        return Cell(vec3(0), vec3(0), 0u);
+        return NONE;
     }
-    let home = origin + vec3<i32>(vec3(a & 127u, (a >> 14u) & 63u, (a >> 7u) & 127u)) - vec3(64, 0, 64);
+    let cell = vec3<i32>(vec3(a & 127u, (a >> 14u) & 63u, (a >> 7u) & 127u)) - vec3(64, 0, 64);
+    let home = origin + cell * i32(1u + far);
     let side = (tree >> 5u) & 3u;
     let phase = (tree >> 7u) & 15u;
     let wave = (b >> (side * 4u)) & 15u;
@@ -82,16 +97,17 @@ fn leaf_cell(origin: vec3<i32>, index: u32, i: u32) -> Cell {
         case 4u: { way = SIDES[(side + 3u) % 4u]; }
         default: {}
     }
-    return Cell(home + way, home, (b >> 20u) & 31u);
+    // Mesmo um bloco anda uma casa só.
+    return Cell(home + way, home, (b >> 20u) & 31u, vec3(f32(1u + far)));
 }
 
 fn raised_cell(origin: vec3<i32>, i: u32) -> Cell {
     if i >= raised[0] {
-        return Cell(vec3(0), vec3(0), 0u);
+        return NONE;
     }
     let word = raised[1u + i];
     let at = origin + vec3<i32>(vec3(word & 2047u, 0u, (word >> 11u) & 2047u));
-    return Cell(at, at, word >> 22u);
+    return Cell(at, at, word >> 22u, vec3(1.0));
 }
 
 @vertex
@@ -131,7 +147,7 @@ fn vertex(in: Vertex) -> VertexOutput {
         let c = corner % 4u;
         var eye = view.world_from_view[2].xyz;
         if view.clip_from_view[3][3] != 1.0 {
-            eye = view.world_position / VOXEL - (vec3<f32>(cell.at) + 0.5);
+            eye = view.world_position / VOXEL - (vec3<f32>(cell.at) + cell.size * 0.5);
         }
         let front = eye[axis] > 0.0;
         let far = f32(c == 1u || c == 2u);
@@ -140,7 +156,7 @@ fn vertex(in: Vertex) -> VertexOutput {
         offset[axis] = f32(front);
         offset[(axis + 1u) % 3u] = select(high, far, front);
         offset[(axis + 2u) % 3u] = select(far, high, front);
-        position = vec3<f32>(cell.at) + offset;
+        position = vec3<f32>(cell.at) + offset * cell.size;
         normal = vec3(0.0);
         normal[axis] = select(-1.0, 1.0, front);
         // A cor sai da casa de origem: ela viaja com o voxel.

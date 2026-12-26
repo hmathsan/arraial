@@ -42,6 +42,22 @@ fn pack(p: IVec3, up: i32, tip: bool, rank: i32, eager: i32) -> u32 {
 }
 
 impl Patch {
+    /// De longe, um tufo é uma peça só: fica o voxel da ponta, que o shader estica até o chão.
+    pub fn tufts(&self) -> Self {
+        let mut below = [0; RANKS + 1];
+        let mut items = Vec::new();
+        for rank in 0..RANKS {
+            let voxels = &self.items[self.below[rank] as usize..self.below[rank + 1] as usize];
+            items.extend(voxels.iter().copied().filter(|word| word >> 20 & 1 == 1));
+            below[rank + 1] = items.len() as u16;
+        }
+        Self {
+            items,
+            below,
+            ..*self
+        }
+    }
+
     /// Planta o canteiro `tile`, contado do canto do mapa.
     pub fn plant(world: &VoxelWorld, tile: IVec2, knobs: &GrassKnobs) -> Self {
         const SIDE: i32 = TILE + 2 * BEND;

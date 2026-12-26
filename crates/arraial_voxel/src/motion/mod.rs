@@ -116,6 +116,8 @@ pub struct MotionKnobs {
     pub ticks_per_second: f32,
     /// Fração dos ticks em que a água do meio do rio anda. A 15 ticks, 0,5 são 0,75 m/s.
     pub water_speed: f32,
+    /// Além desta distância, em metros, a grama e as folhas são desenhadas com menos peças, maiores.
+    pub detail_distance: f32,
     /// Quanto dura a passagem de um estado do vento a outro, em segundos.
     pub passage_seconds: f32,
     pub winds: Winds,
@@ -135,6 +137,7 @@ impl Default for MotionKnobs {
         Self {
             ticks_per_second: 15.0,
             water_speed: 0.5,
+            detail_distance: 55.0,
             passage_seconds: 6.0,
             winds: Winds {
                 calm: wind(0.3, 7.0, 1.5, 0.2),
@@ -154,6 +157,7 @@ impl MotionKnobs {
         for (name, value, min, max) in [
             ("ticks_per_second", self.ticks_per_second, 1.0, 60.0),
             ("water_speed", self.water_speed, 0.0, 1.0),
+            ("detail_distance", self.detail_distance, 0.0, 1000.0),
             ("passage_seconds", self.passage_seconds, 0.0, 600.0),
             ("grass.density", g.density, 0.0, 1.4),
             ("grass.height", g.height as f32, 1.0, 3.0),
@@ -406,6 +410,8 @@ const RAISED: usize = 8192;
 // O tipo de coisa que uma malha desenha, nos dois bits altos da etiqueta dela.
 const KIND_GRASS: u32 = 0;
 const KIND_LEAF: u32 = 1 << 30;
+/// A copa em blocos de 20 cm.
+const FAR_LEAF: u32 = 1 << 29;
 const KIND_SURFACE: u32 = 2 << 30;
 const KIND_RAISED: u32 = 3 << 30;
 
@@ -540,6 +546,9 @@ struct Tile {
     shown: usize,
     class: usize,
     shadow: bool,
+    /// O canteiro com um tufo por peça, e se é ele que está na placa.
+    tufts: Patch,
+    far: bool,
 }
 
 /// O que a cena que se move tem na placa e o próximo tick, em curso em segundo plano.
@@ -552,6 +561,8 @@ struct Motion {
     material: Handle<MotionMaterial>,
     extension: MotionExtension,
     classes: Vec<Handle<Mesh>>,
+    /// Malha de uma copa de perto e de longe.
+    crowns: [Handle<Mesh>; 2],
     tiles: HashMap<IVec2, Tile>,
     /// Canteiros a replantar.
     stale: BTreeSet<[i32; 2]>,
@@ -638,11 +649,14 @@ fn open(
     let current = nature.bed.clone().map(|bed| Arc::new(Current::new(bed)));
 
     // As folhas de todos os modelos, um depois do outro, todos com o mesmo espaço.
-    let most = nature.models.iter().map(|m| m.leaves.len()).max();
-    let most = most.unwrap_or(0);
+    let longest = |of: fn(&TreeModel) -> &Vec<tree::Leaf>| {
+        nature.models.iter().map(|m| of(m).len()).max().unwrap_or(0)
+    };
+    let (most, most_far) = (longest(|m| &m.leaves), longest(|m| &m.far_leaves));
     let mut leaves = vec![most as u32];
-    for model in nature.models.iter() {
-        let mut words: Vec<u32> = model.leaves.iter().flat_map(tree::Leaf::pack).collect();
+    let near = nature.models.iter().map(|m| &m.leaves);
+    for list in near.chain(nature.models.iter().map(|m| &m.far_leaves)) {
+        let mut words: Vec<u32> = list.iter().flat_map(tree::Leaf::pack).collect();
         words.resize(most * 2, u32::MAX);
         leaves.extend(words);
     }
@@ -679,12 +693,13 @@ fn open(
             Transform::from_translation(at.as_vec3() * VOXEL),
         )
     };
-    let crown = meshes.add(cubes(most));
+    let crowns = [meshes.add(cubes(most)), meshes.add(cubes(most_far))];
+    let crown = &crowns[0];
     for (i, &(foot, _)) in nature.trees.iter().enumerate() {
         let r = REACH as f32;
         commands.spawn((
             Part::Crown,
-            drawn(&crown, KIND_LEAF | i as u32, foot),
+            drawn(crown, KIND_LEAF | i as u32, foot),
             bounds(Vec3::new(-r, 0.0, -r), Vec3::new(r, tree::HEIGHT as f32, r)),
         ));
     }
@@ -704,7 +719,7 @@ fn open(
     let classes = CLASSES.map(|n| meshes.add(cubes(n)));
     // Um canto de malha tem 12 bytes de posição, e cada voxel, 12 cantos e 18 índices.
     let mesh_bytes = |n: usize| n * (12 * 12 + 18 * if n * 12 <= 1 << 16 { 2 } else { 4 });
-    let sizes_in_voxels = CLASSES.iter().chain([&most, &RAISED]).copied();
+    let sizes_in_voxels = CLASSES.iter().chain([&most, &most_far, &RAISED]).copied();
     *stats = MotionStats {
         leaves: nature
             .trees
@@ -731,6 +746,7 @@ fn open(
         material,
         extension,
         classes: classes.to_vec(),
+        crowns,
         tiles: default(),
         stale: all.collect(),
     };
@@ -787,12 +803,10 @@ fn tick(
 }
 
 /// Planta a grama onde o mundo mudou: tudo de uma vez ao abrir, depois um canteiro por quadro.
-#[allow(clippy::too_many_arguments)]
 fn plant(
     mut commands: Commands,
     knobs: Res<MotionKnobs>,
     focus: Res<LodFocus>,
-    uploads: Res<Uploads>,
     mut world: ResMut<VoxelWorld>,
     mut motion: ResMut<Motion>,
     mut stats: ResMut<MotionStats>,
@@ -840,15 +854,7 @@ fn plant(
             scope.spawn(async move { (tile, Patch::plant(world, tile, grass)) });
         }
     });
-    let mut news = Vec::new();
     for (at, patch) in patches {
-        if !patch.items.is_empty() {
-            news.push(Upload::Buffer {
-                buffer: motion.extension.grass.id(),
-                offset: (patch_word(at) + 1) as u64 * 4,
-                data: bytes(&patch.items),
-            });
-        }
         let corner = at * TILE - MAP;
         let high = patch.top as f32 + 3.0;
         let bend = Vec3::new(BEND as f32, 0.0, BEND as f32);
@@ -860,8 +866,8 @@ fn plant(
             Some(tile) => {
                 commands.entity(tile.entity).insert(area);
                 stats.grass = stats.grass + patch.items.len() - tile.patch.items.len();
-                // Força o cabeçalho a ser reescrito com o canteiro novo.
-                (tile.patch, tile.shown) = (patch, usize::MAX);
+                // `thin` leva o canteiro novo à placa.
+                (tile.tufts, tile.patch, tile.shown) = (patch.tufts(), patch, usize::MAX);
             }
             None => {
                 stats.grass += patch.items.len();
@@ -878,6 +884,8 @@ fn plant(
                     .id();
                 let tile = Tile {
                     entity,
+                    tufts: patch.tufts(),
+                    far: false,
                     patch,
                     shown: usize::MAX,
                     class: 0,
@@ -887,7 +895,6 @@ fn plant(
             }
         }
     }
-    uploads.0.lock().unwrap().extend(news);
 }
 
 fn patch_word(tile: IVec2) -> usize {
@@ -897,6 +904,32 @@ fn patch_word(tile: IVec2) -> usize {
 /// Centro de um canteiro em (x, z), em metros.
 fn tile_center(tile: IVec2) -> Vec2 {
     (tile * TILE - MAP + TILE / 2).as_vec2() * VOXEL
+}
+
+/// Se algo a `distance` metros é visto de longe; a folga evita que a troca oscile.
+fn is_far(was: bool, distance: f32, limit: f32) -> bool {
+    distance > if was { limit - 3.0 } else { limit }
+}
+
+/// Troca as copas pelas de longe e vice-versa.
+fn simplify_crowns(
+    knobs: Res<MotionKnobs>,
+    focus: Res<LodFocus>,
+    motion: Res<Motion>,
+    mut crowns: Query<(&Part, &Transform, &mut MeshTag, &mut Mesh3d)>,
+) {
+    for (part, transform, mut tag, mut mesh) in &mut crowns {
+        if *part != Part::Crown {
+            continue;
+        }
+        let was = tag.value & FAR_LEAF != 0;
+        let distance = transform.translation.distance(focus.0);
+        let far = is_far(was, distance, knobs.detail_distance);
+        if far != was {
+            tag.value ^= FAR_LEAF;
+            mesh.0 = motion.crowns[usize::from(far)].clone();
+        }
+    }
 }
 
 /// Escolhe quanto de cada canteiro se desenha: menos tufos ao longe.
@@ -922,13 +955,21 @@ fn thin(
         } else {
             (keep * RANKS as f32).round() as usize
         };
-        let shown = tile.patch.below[cut] as usize;
+        let distant = is_far(tile.far, far, knobs.detail_distance);
+        let patch = if distant { &tile.tufts } else { &tile.patch };
+        let shown = patch.below[cut] as usize;
         let mut entity = commands.entity(tile.entity);
-        if shown != tile.shown {
+        let fresh = tile.shown == usize::MAX || distant != tile.far;
+        if shown != tile.shown || fresh {
+            let flag = u32::from(distant) << 15;
+            let mut data = vec![shown as u32 | flag | ((patch.base + 64) as u32) << 16];
+            if fresh {
+                data.extend(&patch.items);
+            }
             news.push(Upload::Buffer {
                 buffer: motion.extension.grass.id(),
                 offset: patch_word(at) as u64 * 4,
-                data: bytes(&[shown as u32 | ((tile.patch.base + 64) as u32) << 16]),
+                data: bytes(&data),
             });
             entity.insert(if shown == 0 {
                 Visibility::Hidden
@@ -939,7 +980,7 @@ fn thin(
             if class != tile.class {
                 entity.insert(Mesh3d(motion.classes[class].clone()));
             }
-            (tile.shown, tile.class) = (shown, class);
+            (tile.shown, tile.class, tile.far) = (shown, class, distant);
         }
         let shadow = far < g.shadow_distance;
         if shadow != tile.shadow {
@@ -1003,7 +1044,7 @@ impl Plugin for MotionPlugin {
                 PostUpdate,
                 (
                     open.run_if(resource_exists_and_changed::<Nature>),
-                    (tick, plant, thin, show, follow_voxels)
+                    (tick, plant, thin, simplify_crowns, show, follow_voxels)
                         .chain()
                         .run_if(resource_exists::<Motion>),
                 )

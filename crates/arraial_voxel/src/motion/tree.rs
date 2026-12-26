@@ -1,7 +1,6 @@
 //! Árvore de copa larga: o que fica parado e as folhas, que saltam uma a uma.
 
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
 
@@ -77,6 +76,8 @@ impl Leaf {
 pub struct TreeModel {
     pub still: HashMap<IVec3, u8>,
     pub(super) leaves: Vec<Leaf>,
+    /// As mesmas folhas em blocos de 20 cm, para ver de longe. A casa delas conta em blocos.
+    pub(super) far_leaves: Vec<Leaf>,
 }
 
 impl TreeModel {
@@ -145,44 +146,8 @@ impl TreeModel {
         }
         rim.retain(|p| !still.contains_key(p));
 
-        // Uma folha só salta para uma casa que ninguém ocupa nem vai ocupar, com o vento daquele
-        // lado. Por isso duas nunca se encontram.
-        let homes: HashSet<IVec3> = rim.iter().copied().collect();
-        let mut leaves: Vec<Leaf> = rim
-            .iter()
-            .map(|&p| Leaf {
-                home: p,
-                material: paint(p),
-                hops: [None; 4],
-                waves: [0; 4],
-                shy: (hash(p.x, p.y, p.z + 90) * 16.0) as u8,
-            })
-            .collect();
-        for (side, along) in SIDES.into_iter().enumerate() {
-            let along = IVec3::new(along.x, 0, along.y);
-            let across = IVec3::new(-along.z, 0, along.x);
-            let mut taken = HashSet::new();
-            for leaf in &mut leaves {
-                let p = leaf.home;
-                let h = hash(p.x, p.z, p.y + 60);
-                let beside = if h < 0.5 { across } else { -across };
-                let down = IVec3::NEG_Y;
-                let ways = match h {
-                    h if h < 0.55 => [along, down, beside],
-                    h if h < 0.8 => [down, along, beside],
-                    _ => [beside, along, down],
-                };
-                leaf.hops[side] = ways.into_iter().find(|&way| {
-                    let to = p + way;
-                    !still.contains_key(&to) && !homes.contains(&to) && taken.insert(to)
-                });
-                let p = p.as_vec3();
-                let far = p.dot(along.as_vec3()) * 0.9 + p.dot(across.as_vec3()) * 0.45 - p.y * 0.3;
-                let own = 0.3 * hash(leaf.home.z, leaf.home.y, leaf.home.x + 91);
-                let wave = (far / 34.0 + own).rem_euclid(1.0) * PHASES as f32;
-                leaf.waves[side] = (PHASES - 1 - (wave as i32).min(PHASES - 1)) as u8;
-            }
-        }
+        let blocked = |p: IVec3| still.contains_key(&p);
+        let mut leaves = loosen(&rim, paint, blocked, 34.0);
         // Uma folha cercada não tem para onde ir: faz parte do miolo.
         leaves.retain(|leaf| {
             let loose = leaf.hops.iter().any(Option::is_some);
@@ -191,8 +156,78 @@ impl TreeModel {
             }
             loose
         });
-        Self { still, leaves }
+
+        // De longe, um bloco de 2 × 2 × 2 casas vale pelas folhas que há nele.
+        let count = |cells: &mut dyn Iterator<Item = IVec3>| {
+            let mut blocks: BTreeMap<[i32; 3], u32> = BTreeMap::new();
+            for p in cells {
+                *blocks
+                    .entry(p.div_euclid(IVec3::splat(2)).to_array())
+                    .or_default() += 1;
+            }
+            blocks
+        };
+        let solid = count(&mut still.keys().copied());
+        let solid = |p: IVec3| solid.get(&p.to_array()).copied().unwrap_or(0);
+        let blocks: Vec<IVec3> = count(&mut leaves.iter().map(|l| l.home))
+            .into_iter()
+            .map(|(p, leaves)| (IVec3::from_array(p), leaves))
+            .filter(|&(p, leaves)| leaves >= 2 && leaves + solid(p) >= 3)
+            .map(|(p, _)| p)
+            .collect();
+        let far_leaves = loosen(&blocks, paint, |p| solid(p) >= 4, 17.0);
+        Self {
+            still,
+            leaves,
+            far_leaves,
+        }
     }
+}
+
+/// Solta as folhas das casas `rim`. Uma folha só salta para uma casa que ninguém ocupa nem vai
+/// ocupar com o vento daquele lado: por isso duas nunca se encontram. `wave` é o comprimento da onda
+/// do vento pela copa, em casas.
+fn loosen(
+    rim: &[IVec3],
+    paint: impl Fn(IVec3) -> u8,
+    blocked: impl Fn(IVec3) -> bool,
+    wave: f32,
+) -> Vec<Leaf> {
+    let homes: HashSet<IVec3> = rim.iter().copied().collect();
+    let new = |&p: &IVec3| Leaf {
+        home: p,
+        material: paint(p),
+        hops: [None; 4],
+        waves: [0; 4],
+        shy: (hash(p.x, p.y, p.z + 90) * 16.0) as u8,
+    };
+    let mut leaves: Vec<Leaf> = rim.iter().map(new).collect();
+    for (side, along) in SIDES.into_iter().enumerate() {
+        let along = IVec3::new(along.x, 0, along.y);
+        let across = IVec3::new(-along.z, 0, along.x);
+        let mut taken = HashSet::new();
+        for leaf in &mut leaves {
+            let p = leaf.home;
+            let h = hash(p.x, p.z, p.y + 60);
+            let beside = if h < 0.5 { across } else { -across };
+            let down = IVec3::NEG_Y;
+            let ways = match h {
+                h if h < 0.55 => [along, down, beside],
+                h if h < 0.8 => [down, along, beside],
+                _ => [beside, along, down],
+            };
+            leaf.hops[side] = ways.into_iter().find(|&way| {
+                let to = p + way;
+                !blocked(to) && !homes.contains(&to) && taken.insert(to)
+            });
+            let p = p.as_vec3();
+            let far = p.dot(along.as_vec3()) * 0.9 + p.dot(across.as_vec3()) * 0.45 - p.y * 0.3;
+            let own = 0.3 * hash(leaf.home.z, leaf.home.y, leaf.home.x + 91);
+            let phase = (far / wave + own).rem_euclid(1.0) * PHASES as f32;
+            leaf.waves[side] = (PHASES - 1 - (phase as i32).min(PHASES - 1)) as u8;
+        }
+    }
+    leaves
 }
 
 /// O que muda em uma árvore a cada tick.

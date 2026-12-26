@@ -149,6 +149,8 @@ struct Run {
     /// Última medição já contada de cada diagnóstico.
     seen: BTreeMap<String, Instant>,
     gpu: BTreeMap<String, Vec<f64>>,
+    /// `gpu_frame` em cada terço do trajeto: a mediana do todo esconde o trecho mais caro.
+    parts: [Vec<f64>; 3],
     interval: Vec<f64>,
 }
 
@@ -175,6 +177,7 @@ impl Plugin for MeasurePlugin {
                 invalid: Vec::new(),
                 seen: BTreeMap::new(),
                 gpu: BTreeMap::new(),
+                parts: default(),
                 interval: Vec::new(),
             })
             .add_systems(First, |mut start: ResMut<MainStart>| {
@@ -333,6 +336,11 @@ fn read_gpu(store: &DiagnosticsStore, run: &mut Run) {
             .map(|m| m.value)
             .sum();
         run.gpu.entry(path.to_owned()).or_default().push(value);
+        if let Some(since) = run.collecting.filter(|_| path == FRAME_GPU) {
+            // A medida chega alguns quadros depois; em um terço do trajeto, isso não pesa.
+            let part = since.elapsed().as_secs_f32() / COLLECT_SECS * 3.0;
+            run.parts[(part as usize).min(2)].push(value);
+        }
     }
 }
 
@@ -527,6 +535,10 @@ fn report(
         stats(&cpu.render),
         stats(&run.interval),
     );
+    let parts = ["aproximando", "de longe", "de perto"];
+    for (name, samples) in parts.iter().zip(&run.parts) {
+        out += &format!("gpu_frame, {name}: {}\n", stats(samples));
+    }
     for (key, value) in &lines.0 {
         out += &format!("{key}: {value}\n");
     }

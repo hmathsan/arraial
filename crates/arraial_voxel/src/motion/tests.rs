@@ -128,6 +128,16 @@ fn duas_folhas_nunca_dividem_a_casa() {
                 }
             }
         }
+        // Os blocos de longe seguem a mesma regra e são muito menos.
+        println!("{} blocos", model.far_leaves.len());
+        assert!(model.far_leaves.len() * 3 < model.leaves.len());
+        for side in 0..4 {
+            let mut taken = HashSet::new();
+            for block in &model.far_leaves {
+                assert!(taken.insert(block.home));
+                assert!(block.hops[side].is_none_or(|hop| taken.insert(block.home + hop)));
+            }
+        }
         for p in model
             .still
             .keys()
@@ -242,6 +252,7 @@ fn o_shader_tem_as_mesmas_constantes() {
         format!("const MAP: i32 = {MAP};"),
         format!("const WIND_CELL: i32 = {};", wind::WIND_CELL),
         format!("const DEGREE: u32 = {DEGREE}u;"),
+        format!("const KINDS: u32 = {KINDS}u;"),
         format!("const PHASES: u32 = {PHASES}u;"),
     ] {
         assert!(shader.contains(&line), "{line}");
@@ -299,6 +310,13 @@ fn a_grama_nasce_na_grama_e_nunca_entra_em_uma_parede() {
         let wall = [9, 41].into_iter().map(|w: i32| (w - x).abs()).min();
         assert!(wall.unwrap() > BEND, "tufo em {x}");
     }
+    // De longe sobra um voxel por tufo, o da ponta, na mesma ordem de sorteio.
+    let tufts = patch.tufts();
+    assert_eq!(tufts.below[RANKS] as usize, tufts.items.len());
+    let feet = |p: &Patch| -> HashSet<u32> { p.items.iter().map(|w| w & 0xfff).collect() };
+    assert_eq!(tufts.items.len(), feet(&patch).len());
+    assert_eq!(feet(&tufts), feet(&patch));
+
     let same = Patch::plant(&world, IVec2::new(10, 10), &GrassKnobs::default());
     assert_eq!(patch, same);
 }
