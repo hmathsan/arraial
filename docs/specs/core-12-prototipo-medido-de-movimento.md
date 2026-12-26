@@ -33,6 +33,7 @@ A cena de teste é a `village` com grama, umas 60 árvores e um trecho de rio, t
 - Ticks por segundo; velocidade da água, das rajadas e das folhas.
 - Força, tamanho, direção e velocidade das rajadas em cada estado: calmaria, brisa, vento forte e tempestade; duração da passagem entre eles.
 - Densidade e altura da grama; distância até onde ela é desenhada.
+- Distância a partir da qual folhas e grama usam peças maiores.
 - Fração das folhas que se move em cada força de vento; quanto tempo a folha fica fora do lugar.
 
 ## Orçamento
@@ -75,7 +76,7 @@ Medido em 2026-12-24 na nuvem, fora do jogo. Não há número de GPU: ele só sa
 - De longe a rajada se lê na grama; de perto se vê cada voxel saltar.
 
 ## Result
-**2026-12-25: construída; falta a medição de GPU no PC do usuário e o playtest.** O movimento fica em `crates/arraial_voxel/src/motion/` (`wind.rs`, `grass.rs`, `tree.rs`, `river.rs` e o shader `motion.wesl`), a cena em `crates/arraial/src/nature.rs` e os knobs em `assets/config/motion.ron`.
+**2026-12-25: construída; medida uma vez e corrigida para a vista de longe. Falta a segunda medição no PC do usuário e o playtest.** O movimento fica em `crates/arraial_voxel/src/motion/` (`wind.rs`, `grass.rs`, `tree.rs`, `river.rs` e o shader `motion.wesl`), a cena em `crates/arraial/src/nature.rs` e os knobs em `assets/config/motion.ron`.
 
 **Ver:** `cargo run --release -- --scene nature`: a `village` com grama, 60 árvores e um rio de 51 m no canto do mapa. A cena `village` continua sem nada que se mova, como base de comparação. As teclas 5 a 8 escolhem o vento (calmaria, brisa, vento forte e tempestade), e vírgula e ponto mudam a velocidade de tudo.
 
@@ -95,4 +96,20 @@ Medido em 2026-12-24 na nuvem, fora do jogo. Não há número de GPU: ele só sa
 - Um tick leva de 1,7 a 3 ms, com alguns de até 7 ms, fora do quadro. Replantar um canteiro leva 0,64 ms, no quadro.
 - São 274 mil voxels de grama, 347 mil folhas soltas e 28 mil casas de água, em cerca de 10 MiB de memória de vídeo.
 
-**Falta medir no PC do usuário:** o custo de grama, árvores e água, com `--measure nature --wind storm` inteiro e com `--without grass`, `--without trees` e `--without water`, e a mesma cena na brisa. O caminho da "Saída do protótipo" depende desses números.
+**Primeira medição do usuário, em 2026-12-26** (`--measure nature`, RTX 5070, 1920×1080, release, antes da correção abaixo). Quatro das cinco rodadas saíram marcadas como inválidas, porque a janela perdeu o foco; os números delas são coerentes entre si.
+
+| Cena | GPU, mediana | GPU, p95 |
+|---|---|---|
+| Brisa | 2,21 ms | 5,55 ms |
+| Tempestade | 2,12 ms | 5,39 ms |
+| Tempestade sem grama | 1,98 ms | 4,67 ms |
+| Tempestade sem árvores | 1,88 ms | 3,80 ms |
+| Tempestade sem água | 2,12 ms | 5,37 ms |
+
+- **Na mediana cabe:** 0,14 ms de grama, 0,24 ms de folhas (a parte prevista era 0,20 ms) e quase nada de água, 0,37 ms ao todo.
+- **No p95 não cabe:** 5,4 ms, contra 2,6 ms da `village` na core-06. Pela conta feita na nuvem, o trecho caro é a vila inteira vista de longe: são 347 mil folhas com três faces cada, e cada uma ocupa menos de 2 pixels.
+- **Memória e CPU:** 9,6 MiB de vídeo. Um tick leva de 1,4 a 1,9 ms, fora do quadro.
+
+**Correção, em 2026-12-26:** além de 70 m (`detail_distance`), as folhas são desenhadas em blocos de 20 cm, cerca de 4 vezes menos peças, que andam 10 cm por salto, e cada tufo de grama em uma peça só. Na nuvem, o quadro visto de 120 m caiu para menos da metade do tempo, com a imagem quase igual. O relatório agora separa a GPU em três trechos: aproximando, de longe e de perto. Desenhar antes só a profundidade foi testado e descartado: quase não ajudava de perto.
+
+**Falta:** a nova medição no PC do usuário, que decide o caminho da "Saída do protótipo", e o playtest.

@@ -6,7 +6,7 @@
     water_speed: 0.5,
     // Além desta distância, em metros, as folhas são desenhadas em blocos de 20 cm e cada tufo de
     // grama em uma peça só.
-    detail_distance: 55.0,
+    detail_distance: 70.0,
     // Quanto dura a passagem de um vento a outro, em segundos.
     passage_seconds: 6.0,
     // `strength`: força, em degraus (a grama fica quase toda dobrada perto de 2). `size` e `speed`:

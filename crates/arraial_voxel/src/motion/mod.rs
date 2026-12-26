@@ -137,7 +137,7 @@ impl Default for MotionKnobs {
         Self {
             ticks_per_second: 15.0,
             water_speed: 0.5,
-            detail_distance: 55.0,
+            detail_distance: 70.0,
             passage_seconds: 6.0,
             winds: Winds {
                 calm: wind(0.3, 7.0, 1.5, 0.2),
